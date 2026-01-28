@@ -1,0 +1,21 @@
+name: neural
+channels:
+  - defaults
+dependencies:
+  - matplotlib
+  - pytorch
+  - pandas
+  - numpy
+  - tqdm
+  - scipy
+  - ipykernel
+  - fooof
+  - seaborn
+  - xlrd
+  - statsmodels
+  - openpyxl
+  - ipympl
+  - h5py
+  - notebook
+  - scikit-learn
+prefix: /Users/Aashu/miniconda3/envs/neural

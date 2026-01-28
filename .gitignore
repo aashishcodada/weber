@@ -1,0 +1,11 @@
+*.code-workspace
+*.pt
+*.ini
+*.docx
+token.txt
+.idea/
+misc/
+data/
+models/
+vanilla-model/
+figs/
