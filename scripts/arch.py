@@ -1,0 +1,161 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import copy
+
+# region ResCNN architecture
+class ResCNN(nn.Module):
+    def __init__(self, input_size=9, hidden_size=64, kernel_size=5, output_size=5):
+        super().__init__()
+        self.cnn = nn.Sequential(
+            DownsampleBlock(input_size, hidden_size, kernel_size), # 9x384->64x192
+            ResBlock(hidden_size, kernel_size),
+            DownsampleBlock(hidden_size, hidden_size, kernel_size), # 64x192->64x96
+            ResBlock(hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            DownsampleBlock(hidden_size, hidden_size, kernel_size), # 64x96->64x48
+            ResBlock(hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            DownsampleBlock(hidden_size, hidden_size, kernel_size), # 64x48->64x24
+            nn.AdaptiveAvgPool1d(1), # 64x24 -> 64x1
+        )
+        self.ffn = nn.Sequential(
+            nn.Linear(hidden_size, hidden_size//2),
+            nn.ReLU(),
+            nn.Linear(hidden_size//2, output_size)
+        )
+    def forward(self, x):
+        x = x.permute(0, 2, 1) # (B, 384, 9) -> (B, 9, 384)
+        x = self.cnn(x).squeeze(-1)
+        x = self.ffn(x)
+        return (x,)
+
+    def size(self):
+        return sum(p.numel() for p in self.parameters() if p.requires_grad)
+
+class ResCNNVAE(nn.Module):
+    def __init__(self, input_size=9, hidden_size=64, kernel_size=5, output_size=5, latent_dim=32):
+        super().__init__()
+        self.cnn = nn.Sequential(
+            DownsampleBlock(input_size, hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            DownsampleBlock(hidden_size, hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            DownsampleBlock(hidden_size, hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            ResBlock(hidden_size, kernel_size),
+            DownsampleBlock(hidden_size, hidden_size, kernel_size),
+            nn.AdaptiveAvgPool1d(1),  # 64x1
+        )
+        # bottleneck
+        self.fc_mu     = nn.Linear(hidden_size, latent_dim)
+        self.fc_logvar = nn.Linear(hidden_size, latent_dim)
+
+        # decoder side
+        self.ffn = nn.Sequential(
+            nn.Linear(latent_dim, hidden_size//2),
+            nn.ReLU(),
+            nn.Linear(hidden_size//2, output_size)
+        )
+
+    def size(self):
+        return sum(p.numel() for p in self.parameters() if p.requires_grad)
+
+    def reparameterize(self, mu, logvar):
+        if self.training:
+            std = torch.exp(0.5 * logvar)
+            eps = torch.randn_like(std)
+            return mu + eps * std
+        else:
+            return mu  # just use the mean at inference
+
+    def forward(self, x):
+        x = x.permute(0, 2, 1)
+        x = self.cnn(x).squeeze(-1)   # (B, 64)
+
+        mu     = self.fc_mu(x)        # (B, latent_dim)
+        logvar = self.fc_logvar(x)    # (B, latent_dim)
+        z      = self.reparameterize(mu, logvar)  # (B, latent_dim)
+
+        out = self.ffn(z)             # (B, output_size)
+        return out, mu, logvar
+
+# CUSTOM LOSS FOR ResCNNVAE
+def ResCNNVAE_loss(beta=0.1):
+    def _lossfn(logits, mu, logvar, labels):
+        ce  = F.cross_entropy(logits, labels)
+        kl  = -0.5 * torch.mean(torch.sum(1 + logvar - mu.pow(2) - logvar.exp(), dim=1))
+        return ce + beta * kl
+    return _lossfn
+
+class ResBlock(nn.Module):
+    def __init__(self, hidden_size, kernel_size):
+        super().__init__()
+        self.block = nn.Sequential(
+            nn.Conv1d(hidden_size, hidden_size, kernel_size, padding=kernel_size//2), # HxT->HxT
+            nn.BatchNorm1d(hidden_size),
+            nn.ReLU(),
+            nn.Conv1d(hidden_size, hidden_size, kernel_size, padding=kernel_size//2), # HxT->HxT
+            nn.BatchNorm1d(hidden_size)
+        )
+    def forward(self, x):
+        out = self.block(x)
+        out = out + x
+        out = F.relu(out)
+        return out
+
+class DownsampleBlock(nn.Module):
+    def __init__(self, in_size, out_size, kernel_size):
+        super().__init__()
+        self.block = nn.Sequential(
+            nn.Conv1d(in_size, out_size, kernel_size, stride=2, padding=kernel_size//2), # HxT->HxT/2
+            nn.BatchNorm1d(out_size),
+            nn.ReLU(),
+        )
+    def forward(self, x):
+        out = self.block(x)
+        return out
+
+# end region
+# region RNNDynamics
+
+# NEXT-STEP DYNAMICS MODELING WITH STAGE PREDICTION
+class RNNDynamics(nn.Module):
+    def __init__(self, model, input_size=64, hidden_size=64, output_size=64, freeze_stage_head=True):
+        super().__init__()
+        self.rnn = nn.GRU(input_size, hidden_size, batch_first=True)
+        self.stage_head = copy.deepcopy(model.ffn) # load the same feedforward network architecture and weights from the ResCNN model
+        for p in self.stage_head.parameters(): # freeze the feedforward network weights so only the RNN learns
+            p.requires_grad = not freeze_stage_head
+        self.feature_head = nn.Sequential(
+            nn.Linear(hidden_size, output_size),
+            nn.ReLU(),
+            nn.Linear(output_size, output_size),
+            nn.ReLU(),
+            nn.Linear(output_size, output_size)
+        ) # new MLP to predict the next point in the feature space from the RNN
+
+    def forward(self, x, h=None):
+        out, h = self.rnn(x, h)
+        x_pred = self.feature_head(out) # next CNN feature
+        y_pred = self.stage_head(out) # current stage prediction from RNN hidden state
+        return x_pred, y_pred, h
+
+# end region
+# region UMAP-related stuff
+
+# ParametricUMAP: MLP to learn a parametric mapping from CNN feature space to UMAP space
+class ParametricUMAP(nn.Module):
+    def __init__(self, input_size=64, hidden_size=100, output_size=2):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(input_size, hidden_size),
+            nn.ReLU(),
+            nn.Linear(hidden_size, hidden_size),
+            nn.ReLU(),
+            nn.Linear(hidden_size, output_size)
+        )
+    def forward(self, x):
+        return self.net(x)
+
