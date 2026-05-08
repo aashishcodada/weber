@@ -125,9 +125,16 @@ class RNNDynamics(nn.Module):
     def __init__(self, model, input_size=64, hidden_size=64, output_size=64, freeze_stage_head=True):
         super().__init__()
         self.rnn = nn.GRU(input_size, hidden_size, batch_first=True)
-        self.stage_head = copy.deepcopy(model.ffn) # load the same feedforward network architecture and weights from the ResCNN model
-        for p in self.stage_head.parameters(): # freeze the feedforward network weights so only the RNN learns
+
+        self.old_stage_head = copy.deepcopy(model.ffn) # load the same feedforward network architecture and weights from the ResCNN model
+        for p in self.old_stage_head.parameters(): # freeze the feedforward network weights so only the RNN learns
             p.requires_grad = not freeze_stage_head
+        self.stage_head = nn.Sequential(
+            nn.Linear(hidden_size, input_size),
+            nn.ReLU(),
+            self.old_stage_head
+        ) # new stage prediction head that takes the RNN hidden state as input and outputs stage
+
         self.feature_head = nn.Sequential(
             nn.Linear(hidden_size, output_size),
             nn.ReLU(),
@@ -139,9 +146,19 @@ class RNNDynamics(nn.Module):
     def forward(self, x, h=None):
         out, h = self.rnn(x, h)
         x_pred = self.feature_head(out) # next CNN feature
-        y_pred = self.stage_head(out) # current stage prediction from RNN hidden state
+        y_pred = self.stage_head(out) # next stage prediction from RNN hidden state
         return x_pred, y_pred, h
 
+def RNNDynamics_loss(state_loss_weight=1.0, stage_loss_weight=1.0):
+    def _lossfn(x_pred, y_pred, _, x_true, y_true):
+        loss_dyn = F.mse_loss(x_pred, x_true)
+        loss_stage = F.cross_entropy(
+            y_pred.view(-1, y_pred.size(-1)), # flatten for cross-entropy. coming out of the RNN it'll be (B, L, F), we want (B*L, F)
+            y_true.view(-1) # same here. _lossfn expects (B, L) and we need (B*L,) for cross-entropy
+        )
+        loss = state_loss_weight * loss_dyn + stage_loss_weight * loss_stage # in practice, state_loss_w:stage_loss_w should be 8:1 to balance them out
+        return loss
+    return _lossfn
 # end region
 # region UMAP-related stuff
 

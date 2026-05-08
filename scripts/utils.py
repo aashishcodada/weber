@@ -1,4 +1,5 @@
 import os
+import pandas as pd
 import numpy as np
 import torch
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -108,3 +109,26 @@ def save_results(model, curves, model_name, save_dir, save_json=True):
         with open(save_path+'.json', 'w') as f:
             json.dump(curves, f)
     print(f"Training and validation loss curves saved to {save_path+'.json'}")
+
+# first used in exploration-022.ipynb to group clip-level arrays into per-patient sequences
+def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor)->list[tuple]:
+    """Group clip-level arrays into per-patient sequences.
+
+    Parameters
+    ----------
+    pts : pandas.DataFrame
+        Patient table ordered so that clips for each patient are contiguous.
+    *arrays : list of np.ndarray
+        List of clip-level arrays whose lengths are equal to the sum of `pts.n_good_clips`.
+
+    Returns
+    -------
+    list[tuple]
+        A list of tuples, where each tuple contains the patient-level sequences for the corresponding input arrays.
+    """
+    idxs = pts.n_good_clips.cumsum().values
+    assert all(len(array) == idxs[-1] for array in arrays), "All input arrays must have the same length as the total number of clips."
+
+    idxs = np.r_[0, idxs] # add 0 at the beginning to represent the start index of the first patient
+    pt_list = [tuple(array[idxs[i]:idxs[i+1]] for array in arrays) for i in range(len(idxs)-1)]
+    return pt_list
