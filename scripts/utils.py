@@ -95,6 +95,34 @@ def get_cnns(dat, model, out_channels=256, device=None):
         idx += y.shape[0]
     return preds
 
+@torch.no_grad()
+def get_vae_latents(dat, model, out_channels=16, device=None):
+    """
+    get VAE latent features for given data and model
+
+    :type dat: torch.Tensor | torch.utils.data.Dataset
+    :param dat: input data, either as a tensor of shape (n_samples, seq_len, n_features) or as a
+    Dataset that can be loaded into a DataLoader
+    :type model: arch.ResCNNVAE
+    :param model: trained model containing a CNN layer, used to extract convolutional features
+    :type out_channels: int
+    :param out_channels: number of output channels in the convolutional features (default: 256)
+    :type device: torch.device | str
+    :param device: device to perform computations on (e.g., 'cuda' or 'cpu')
+    :return: tensor of shape (n_samples, out_channels) containing convolutional features for each input sample
+    :rtype: torch.Tensor
+    """
+    dl = torch.utils.data.DataLoader(dat, batch_size=4096, shuffle=False)
+    preds = torch.empty((len(dat), out_channels))
+    idx = 0
+    for X in tqdm(dl, 'Processing VAE latents'):
+        X = X.permute(0, 2, 1)
+        y = model.cnn(X.to(device)).squeeze(-1)
+        mu = model.fc_mu(y)
+        preds[idx:idx+y.shape[0]] = mu.cpu()
+        idx += y.shape[0]
+    return preds
+
 # SAVING
 def save_results(model, curves, model_name, save_dir, save_json=True):
     save_path = os.path.join(save_dir, model_name)

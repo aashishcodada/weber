@@ -139,7 +139,14 @@ def umap_animation(yr_pt, l_pt, y_red, l_all, start_epoch=4000):
     return anim
 
 
-def trajectory_vector_field(points: np.ndarray, w: float, fs: float=1/3, clip_percentile: float=80, max_length: float=1):
+def trajectory_vector_field(
+        points: np.ndarray,
+        w: float,
+        fs: float=1/3,
+        clip_percentile: float=80,
+        max_length: float=1,
+        core_thresh: float=1
+    ) -> tuple:
     """
     Compute average direction vectors on a grid for a 2D trajectory.
 
@@ -149,6 +156,7 @@ def trajectory_vector_field(points: np.ndarray, w: float, fs: float=1/3, clip_pe
         fs:     sampling frequency in Hz (default: 1/3 for 3-second epochs)
         clip_percentile: percentile for clipping arrow lengths (default: 80)
         max_length: maximum length for arrow lengths (default: 1)
+        core_thresh: proportion of points to include in "core" region (default: 0.95)
     Returns:
         grid_centers_x: (nx,) x-coords of grid cell centers
         grid_centers_y: (ny,) y-coords of grid cell centers
@@ -169,23 +177,36 @@ def trajectory_vector_field(points: np.ndarray, w: float, fs: float=1/3, clip_pe
     # binned_statistic_2d bins each point and applies a statistic per cell
     avg_dx, _, _, _ = binned_statistic_2d(x, y, dx, statistic='mean', bins=[x_edges, y_edges])
     avg_dy, _, _, _ = binned_statistic_2d(x, y, dy, statistic='mean', bins=[x_edges, y_edges])
-
-    # Cell centers (edges have len n+1, centers have len n)
-    grid_centers_x = (x_edges[:-1] + x_edges[1:]) / 2
-    grid_centers_y = (y_edges[:-1] + y_edges[1:]) / 2
-
     magnitude = np.sqrt(avg_dx**2 + avg_dy**2)
+
+    if not core_thresh==1:
+        # To focus on the "core" of the space, we can define it as the smallest region containing a certain proportion of points.
+        # count points  cell
+        bin_counts, _, _, _, = binned_statistic_2d(x, y, None, statistic='count', bins=[x_edges, y_edges])
+        # sort in descending order
+        sorted_counts = np.sort(bin_counts.ravel())[::-1]
+        # find cutoff index for core region
+        cutoff = np.searchsorted(np.cumsum(sorted_counts) / bin_counts.sum(), core_thresh)
+        # all cells with counts less than the cutoff are outside the core, set to nan
+        magnitude[bin_counts < sorted_counts[cutoff]] = np.nan
+        # max magnitude for plotting
+    cmax = np.nanpercentile(magnitude, clip_percentile)
 
     # Normalize directions, suppress NaN cells
     with np.errstate(invalid='ignore'):
         u = avg_dx / magnitude
         v = avg_dy / magnitude
 
+    # Cell centers (edges have len n+1, centers have len n)
+    grid_centers_x = (x_edges[:-1] + x_edges[1:]) / 2
+    grid_centers_y = (y_edges[:-1] + y_edges[1:]) / 2
     cx, cy = np.meshgrid(grid_centers_x, grid_centers_y, indexing='ij')
-    cmax = np.nanpercentile(magnitude, clip_percentile)
 
     q = plt.quiver(
-        cx, cy, u*magnitude.clip(0, cmax)*max_length/cmax, v*magnitude.clip(0, cmax)*max_length/cmax,  # clip arrow lengths for better visualization
+        cx,
+        cy,
+        u * magnitude.clip(0, cmax)*max_length/cmax,
+        v * magnitude.clip(0, cmax)*max_length/cmax,  # clip arrow lengths for better visualization
         magnitude,           # color argument: per-arrow scalar
         cmap='Reds',
         clim=(0, cmax),  # robust color scale
@@ -194,5 +215,5 @@ def trajectory_vector_field(points: np.ndarray, w: float, fs: float=1/3, clip_pe
         angles='xy',
         pivot='mid',
     )
-    plt.colorbar(q, label='avg. UMAP speed (units/s)')
+    plt.colorbar(q, label='avg. speed in space (units/s)')
     return grid_centers_x, grid_centers_y, avg_dx, avg_dy
