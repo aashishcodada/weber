@@ -165,7 +165,7 @@ def trajectory_vector_field(
     """
     # Displacements to next point (N-1 valid steps)
     xy  = points[:-1]        # (N-1, 2) origins
-    dxy = np.diff(points, axis=0)*fs  # (N-1, 2) displacements
+    dxy = np.diff(points, axis=0)*fs*60 # (N-1, 2) displacements
 
     x, y   = xy[:, 0], xy[:, 1]
     dx, dy = dxy[:, 0], dxy[:, 1]
@@ -215,5 +215,5 @@ def trajectory_vector_field(
         angles='xy',
         pivot='mid',
     )
-    plt.colorbar(q, label='avg. speed in space (units/s)')
+    plt.colorbar(q, label='avg. speed in space (units/min)')
     return grid_centers_x, grid_centers_y, avg_dx, avg_dy

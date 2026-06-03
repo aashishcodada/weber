@@ -1,5 +1,4 @@
 from torchmetrics import R2Score, Accuracy
-import torch.nn.functional as F
 from tqdm import tqdm
 import torch
 import copy
