@@ -11,5 +11,6 @@ vanilla-model/
 figs/
 .ipynb_checkpoints/
 __pycache__/
+results/
 *.py[cod]
 *.DS_Store

@@ -149,12 +149,13 @@ class RNNDynamics(nn.Module):
         y_pred = self.stage_head(out) # next stage prediction from RNN hidden state
         return x_pred, y_pred, h
 
-def RNNDynamics_loss(state_loss_weight=1.0, stage_loss_weight=1.0):
+def RNNDynamics_loss(state_loss_weight=1.0, stage_loss_weight=1.0, ce_weight=None):
     def _lossfn(x_pred, y_pred, _, x_true, y_true):
         loss_dyn = F.mse_loss(x_pred, x_true)
         loss_stage = F.cross_entropy(
             y_pred.view(-1, y_pred.size(-1)), # flatten for cross-entropy. coming out of the RNN it'll be (B, L, F), we want (B*L, F)
-            y_true.view(-1) # same here. _lossfn expects (B, L) and we need (B*L,) for cross-entropy
+            y_true.view(-1), # same here. _lossfn expects (B, L) and we need (B*L,) for cross-entropy
+            weight=ce_weight # optional class weights for imbalanced stage classification (e.g. if some stages are much more common than others
         )
         loss = state_loss_weight * loss_dyn + stage_loss_weight * loss_stage # in practice, state_loss_w:stage_loss_w should be 8:1 to balance them out
         return loss

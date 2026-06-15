@@ -2,13 +2,14 @@ import os
 import pandas as pd
 import numpy as np
 import torch
+import scipy.signal as sig
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
 import torch.utils.data as data
 import torch.nn as nn
 import json
 
-# SEED SETTER
+# region SEED SETTER
 def set_seed(seed=1234):
     """
     Set random seed for reproducibility.
@@ -23,7 +24,7 @@ def set_seed(seed=1234):
     if torch.backends.mps.is_available():
         torch.mps.manual_seed(seed)
 
-# DATALODER/DATASET
+# region DATALODER/DATASET
 class EagerSubjDataset(data.Dataset):
     def __init__(self, df, n_workers=16, dir='processed4', n_feats=9):
         """
@@ -68,8 +69,30 @@ class EagerSubjDataset(data.Dataset):
     def __getitem__(self, idx):
         return self.data[idx], self.labels[idx]
 
+# first used in exploration-022.ipynb to group clip-level arrays into per-patient sequences
+def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor)->list[tuple]:
+    """Group clip-level arrays into per-patient sequences.
 
-# COMPUTATIONS
+    Parameters
+    ----------
+    pts : pandas.DataFrame
+        Patient table ordered so that clips for each patient are contiguous.
+    *arrays : list of np.ndarray
+        List of clip-level arrays whose lengths are equal to the sum of `pts.n_good_clips`.
+
+    Returns
+    -------
+    list[tuple]
+        A list of tuples, where each tuple contains the patient-level sequences for the corresponding input arrays.
+    """
+    idxs = pts.n_good_clips.cumsum().values
+    assert all(len(array) == idxs[-1] for array in arrays), "All input arrays must have the same length as the total number of clips."
+
+    idxs = np.r_[0, idxs] # add 0 at the beginning to represent the start index of the first patient
+    pt_list = [tuple(array[idxs[i]:idxs[i+1]] for array in arrays) for i in range(len(idxs)-1)]
+    return pt_list
+
+# region COMPUTATIONS
 @torch.no_grad()
 def get_cnns(dat, model, out_channels=256, device=None):
     """
@@ -123,7 +146,125 @@ def get_vae_latents(dat, model, out_channels=16, device=None):
         idx += y.shape[0]
     return preds
 
-# SAVING
+@torch.no_grad()
+def get_rnn_dynamics(dat:list[tuple[torch.Tensor, ...]], model:nn.Module, out_channel:int=2, device:torch.device|str=None):
+    """
+    get RNN hidden state dynamics for given data and model
+
+    :type dat: list
+    :param dat: list of patient-level sequences, where each sequence is a tuple containing the data at index 0
+    :type model: nn.Module
+    :param model: trained stage 2 model w/ a `model.rnn` layer, used to extract hidden state dynamics
+    :type out_channel: int
+    :param out_channel: number of output channels in the hidden state dynamics (default: 2)
+    :type device: torch.device | str
+    :param device: device to perform computations on (e.g., 'cuda' or 'cpu')
+    :return: tensor of shape (n_samples, out_channel) containing hidden state dynamics for each input sample, where n_samples is the total number of clips across all patient sequences
+    :rtype: torch.Tensor
+    """
+
+    Xdyn = torch.empty(sum(len(rec[0]) for rec in dat), out_channel)
+    idx=0
+    for (rec,) in tqdm(dat, desc='RNN dynamics'):
+        rec_dyn, _ = model.rnn(rec.to(device))
+        Xdyn[idx:idx+rec_dyn.shape[0]] = rec_dyn.cpu()
+        idx += rec_dyn.shape[0]
+    return Xdyn
+
+# region SIGNAL PROCESSING
+def smooth(x, w):
+    """
+    Smooth a time series using a moving average with window size w, such that
+    output y_i = (x_{i-w+1} + ... + x_i) / w. To handle the initial points where i < w,
+    we pad the input by repeating the first value.
+
+    :type x: np.ndarray
+    :param x: input time series to be smoothed
+    :type w: int
+    :param w: window size for the moving average
+    :return: smoothed time series of same shape as input
+    :rtype: np.ndarray
+    """
+
+    x = np.r_[[x[0]] * (w-1), x] # pad by repeating first value to handle initial points
+    return sig.convolve(x, np.ones(w)/w, mode='valid') # smoooooth
+
+def ac_fft(x, nlags):
+    """
+    Autocorrelation using FFT.
+
+    Wiener–Khinchin theorem: the autocorrelation is equal to
+    the inverse FFT of the power spectrum (FFT of the signal times its complex conjugate)
+    """
+    f = np.fft.rfft(x, n=2*len(x)) # zero-pad to avoid circular autocorrelation
+    autocorr = np.fft.irfft(f * np.conj(f))[:nlags] # take only the first nlags
+    autocorr /= autocorr[0] # normalize
+    return autocorr
+
+def get_hr(clip:np.ndarray)->float:
+    """
+    Estimate heart rate from a clip of ECG data using autocorrelation.
+    """
+    BPM_MIN = 40 # minimum plausible heart rate in beats per minute
+    BPM_MAX = 150 # maximum plausible heart rate in beats per minute
+    FS = 128 # sampling frequency in Hz
+    ORDER = 4 # order of Butterworth bandpass filter
+    FMIN = 10 # minimum frequency for bandpass filter in Hz, set to capture typical QRS complex frequencies
+    FMAX = 50 # maximum frequency for bandpass filter in Hz
+    HMIN = 0.1 # minimum height of peaks in autocorrelation to filter out noise
+
+    sos = sig.butter(ORDER, [FMIN, FMAX], btype='bandpass', fs=FS, output='sos')
+    filtered = sig.sosfiltfilt(sos, clip) # bandpass filter to isolate QRS complex
+    autocorr = ac_fft(filtered, nlags=int(60*FS/BPM_MIN)) # get autocorrelation up to max HR period
+    pks, _ = sig.find_peaks(autocorr, height=HMIN, distance=60*FS/BPM_MAX) # find peaks in autocorr, with min distance corresponding to max HR
+    pks_filt = pks[pks>60*FS/BPM_MAX]
+    return 60*FS/pks_filt[0] if len(pks_filt) > 0 else np.nan # convert lag of first valid peak to BPM, or return NaN if no valid peaks
+
+def bandpower(X, band, fs:int, chunk_size:int=25_000, dtype=np.float32)->np.ndarray:
+    """
+    Compute absolute band power for a 2D array of time series data.
+
+    Parameters
+    ----------
+    X : array-like, shape (n_samples, n_timepoints)
+        Input time series data.
+    band : tuple of float
+        Frequency band for which to compute power, given as (low_freq, high_freq).
+    fs : float
+        Sampling frequency of the time series data in Hz.
+
+    chunk_size : int, optional
+        Number of samples to process in each chunk when computing power. Default is 25,000.
+    dtype : data-type, optional
+        Desired data type for computations. Default is np.float32.
+
+    Returns
+    -------
+    out : ndarray, shape (n_samples,)
+        Relative band power for each sample, computed as the ratio of power in the specified band to total power in the normalization band.
+    """
+    N, T = X.shape
+    freqs = np.fft.rfftfreq(T, d=1/fs)
+    band_mask = (freqs >= band[0]) & (freqs <= band[1])
+    window = np.hanning(T).astype(dtype)
+    win_power_correction = np.mean(window ** 2) # find power of window to divide out later
+
+    out = np.empty(N, dtype=dtype)
+    for start in tqdm(range(0, N, chunk_size), desc='Computing bandpower'):
+        stop = min(start + chunk_size, N)
+        x = np.asarray(X[start:stop], dtype=dtype)
+        x = x - x.mean(axis=1, keepdims=True)
+
+        fft = np.fft.rfft(x * window, axis=1)
+        psd = (np.abs(fft) ** 2) / (fs * T * win_power_correction)
+        psd[:, 1:-1] *= 2
+
+        delta_power = np.trapezoid(psd[:, band_mask], freqs[band_mask], axis=-1)
+        out[start:stop] = delta_power
+
+    return out
+
+# region SAVING
 def save_results(model, curves, model_name, save_dir, save_json=True):
     save_path = os.path.join(save_dir, model_name)
     if not os.path.exists(save_dir):
@@ -137,26 +278,3 @@ def save_results(model, curves, model_name, save_dir, save_json=True):
         with open(save_path+'.json', 'w') as f:
             json.dump(curves, f)
     print(f"Training and validation loss curves saved to {save_path+'.json'}")
-
-# first used in exploration-022.ipynb to group clip-level arrays into per-patient sequences
-def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor)->list[tuple]:
-    """Group clip-level arrays into per-patient sequences.
-
-    Parameters
-    ----------
-    pts : pandas.DataFrame
-        Patient table ordered so that clips for each patient are contiguous.
-    *arrays : list of np.ndarray
-        List of clip-level arrays whose lengths are equal to the sum of `pts.n_good_clips`.
-
-    Returns
-    -------
-    list[tuple]
-        A list of tuples, where each tuple contains the patient-level sequences for the corresponding input arrays.
-    """
-    idxs = pts.n_good_clips.cumsum().values
-    assert all(len(array) == idxs[-1] for array in arrays), "All input arrays must have the same length as the total number of clips."
-
-    idxs = np.r_[0, idxs] # add 0 at the beginning to represent the start index of the first patient
-    pt_list = [tuple(array[idxs[i]:idxs[i+1]] for array in arrays) for i in range(len(idxs)-1)]
-    return pt_list

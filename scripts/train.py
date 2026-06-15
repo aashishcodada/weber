@@ -6,7 +6,10 @@ import numpy as np
 
 # region TRAINING
 # TRAIN LOOP FOR NON-RECURRENT CLASSIFIERS/REGRESSORS
-def train(model, dl, dl_val, loss_fn, optimizer, epochs, device=None, epoch_interval=1, is_regression=False):
+def train(
+        model, dl, dl_val, loss_fn, optimizer, epochs:int,
+        device=None, epoch_interval:int=1, is_regression:bool=False, grad_clip:float|None = None
+    ):
     """Train the model."""
     max_acc_val = float('-inf')
     best_acc, best_epoch_acc = [None]*2
@@ -28,6 +31,8 @@ def train(model, dl, dl_val, loss_fn, optimizer, epochs, device=None, epoch_inte
             train_loss += loss.item() * X.size(0)
             n_train += X.size(0)
             loss.backward()
+            if grad_clip is not None:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
             optimizer.step()
         train_loss /= n_train
         train_loss_curve.append(train_loss)
@@ -113,11 +118,12 @@ def train_rnn(model, train_list, val_list, loss_fn, optimizer, epochs, chunk_siz
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
-                total_train_loss += loss.item()
+                total_train_loss += loss.item() * x_chunk.size(1)  # accumulate total loss for the entire sequence
                 # detach hidden state (truncated BPTT)
                 h = h.detach()
 
-        train_loss_curve.append(total_train_loss)
+        mean_train_loss = total_train_loss / sum(len(X) for X, _ in train_list)
+        train_loss_curve.append(mean_train_loss)
         # VALIDATION
         model.eval()
         r2_metric.reset()
@@ -135,24 +141,25 @@ def train_rnn(model, train_list, val_list, loss_fn, optimizer, epochs, chunk_siz
                 acc_metric.update(y_pred.squeeze(), y[1:])
 
                 val_loss = loss_fn(x_pred, y_pred, None, X[1:].unsqueeze(0), y[1:].unsqueeze(0))
-                total_val_loss += val_loss.item()
+                total_val_loss += val_loss.item() * X[1:].size(0)
 
         val_r2 = r2_metric.compute().item()
         val_acc = acc_metric.compute().item()
+        mean_val_loss = total_val_loss / sum(len(X) for X, _ in val_list)
 
         val_r2_curve.append(val_r2)
         val_acc_curve.append(val_acc)
-        val_loss_curve.append(total_val_loss)
+        val_loss_curve.append(mean_val_loss)
 
-        if best_val_loss > total_val_loss:
-            best_val_loss = total_val_loss
+        if best_val_loss > mean_val_loss:
+            best_val_loss = mean_val_loss
             best_val_epoch = epoch
             best_val_r2 = val_r2
             best_val_acc = val_acc
             best_state = copy.deepcopy(model.state_dict())
 
         if (epoch+1) % 5 == 0:
-            print(f" Epoch {epoch+1}/{epochs}, Train Loss: {total_train_loss:.4f}, Val Loss: {total_val_loss:.4f}, Val R2: {val_r2:.4f}, Val Acc: {val_acc:.4f}")
+            print(f" Epoch {epoch+1}/{epochs}, Train Loss: {mean_train_loss:.4f}, Val Loss: {mean_val_loss:.4f}, Val R2: {val_r2:.4f}, Val Acc: {val_acc:.4f}")
 
     print("Training complete.")
     print(f"Best epoch: {best_val_epoch+1}, loss {best_val_loss}, r2 {best_val_r2}, acc {best_val_acc}")
@@ -160,7 +167,7 @@ def train_rnn(model, train_list, val_list, loss_fn, optimizer, epochs, chunk_siz
     model.load_state_dict(best_state)
     print("Best model loaded.")
 
-    return best_state, train_loss_curve, val_r2_curve, val_acc_curve
+    return best_state, train_loss_curve, val_loss_curve, val_r2_curve, val_acc_curve
 # end region
 
 # region TESTING

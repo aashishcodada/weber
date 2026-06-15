@@ -4,8 +4,9 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 from scipy.stats import binned_statistic_2d
 from sklearn import metrics
+import torch
 
-# MODEL PERFORMANCE
+# region MODEL PERFORMANCE
 def loss_curve(tlc, vlc, ac=None, title=''):
     plt.plot(tlc, label='train')
     plt.plot(vlc, label='val')
@@ -37,23 +38,28 @@ def clf_report_model(pred, labels, categories=['W', 'N1', 'N2', 'N3', 'REM']):
 
     return report
 
-# VISUALIZATIONS
+# region VISUALIZATIONS
 # define a colormap for sleep stages: W, N1, N2, N3, R
 CM = mpl.colors.ListedColormap(["#790eff", "#ff00a2", "#001AFF", "#000000", "#6affff"])
 
-def plot_hypnogram(l_all, CM=CM):
+def plot_hypnogram(l_all:torch.Tensor, CM=CM, x_data=None):
     """
     plot hypnogram as colored background spans, with different colors for each sleep stage
-    :type l_all: np.ndarray
-    :param l_all: array of shape (n_samples,) containing sleep stage labels for each time
+    :type l_all: torch.Tensor
+    :param l_all: tensor of shape (n_samples,) containing sleep stage labels for each time
     point, with values in {0, 1, 2, 3, 4} representing different sleep stages
     """
+    if x_data is None:
+        x_data = np.arange(len(l_all))
+    assert l_all.shape[0] == x_data.shape[0], "l_all and x_data must have the same length"
+    assert isinstance(l_all, torch.Tensor), "l_all must be a torch.Tensor"
+
     transitions = (l_all[1:] != l_all[:-1]).nonzero().T[0]+1
-    edges = np.c_[np.r_[0, transitions], np.r_[transitions, len(l_all)]]
+    edges = np.c_[np.r_[0, transitions], np.r_[transitions, len(x_data)-1]]
     ax = plt.gca()
     for i in edges:
-        ax.axvspan(*i, color=CM.colors[l_all[i[0]]], alpha=1)
-    ax.set_xlim(0, len(l_all))
+        ax.axvspan(*x_data[i], color=CM.colors[l_all[i[0]]], alpha=1)
+    ax.set_xlim(0, max(x_data))
 
 def scatter_umap(y_red, l_all, CM=CM, auto_cbar=True):
     """
@@ -64,7 +70,7 @@ def scatter_umap(y_red, l_all, CM=CM, auto_cbar=True):
     :type l_all: np.ndarray
     :param l_all: array of shape (n_samples,) containing sleep stage labels for each data point, with values in {0, 1, 2, 3, 4}
     """
-    plt.scatter(y_red[:, 0], y_red[:, 1], c=l_all, cmap=CM, alpha=1, marker='.', s=0.1)
+    sca = plt.scatter(y_red[:, 0], y_red[:, 1], c=l_all, cmap=CM, alpha=1, marker='.', s=0.1)
     if auto_cbar:
         cbar = plt.colorbar(ticks=np.r_[:4:11j][1::2], fraction=0.05, pad=0.02)
         cbar.set_ticklabels(['W', 'N1', 'N2', 'N3', 'R'])
@@ -72,6 +78,7 @@ def scatter_umap(y_red, l_all, CM=CM, auto_cbar=True):
     plt.gca().set_aspect('equal', adjustable='datalim')
     plt.xlabel('UMAP 1')
     plt.ylabel('UMAP 2')
+    return sca
 
 def umap_animation(yr_pt, l_pt, y_red, l_all, start_epoch=4000):
     """
