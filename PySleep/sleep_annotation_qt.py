@@ -33,12 +33,12 @@ def get_cycles(ppath, name):
     time_param = sleepy.get_infoparam(os.path.join(ppath, name, 'info.txt'), 'time')
     if len(time_param) == 0 or len(act_dur) == 0:
         return {'light': [(0,0)], 'dark': [(0,0)]}
-    
+
     hour, mi, sec = [int(i) for i in re.split(':', time_param[0])]  ######start time
     #a = sleepy.get_infoparam(os.path.join(ppath, name, 'info.txt'), 'actual_duration')[0]
     a,b,c = [int(i[0:-1]) for i in re.split(':', act_dur[0])]            ######end time
     total_dur = a*3600 + b*60 + c
-    
+
     # number of light/dark switches
     start_time = hour*3600 + mi*60 + sec
     end_time = start_time + total_dur
@@ -46,9 +46,9 @@ def get_cycles(ppath, name):
     seven_pm = 19*3600
     seven_am2 = 31*3600 # second day morning
     # start dark (early)
-    
 
-    
+
+
     if (start_time < seven_am):        ##Start before turning on the lights in the morning
         if end_time < seven_am:          ##end before turning on the lights in the morning
             nswitch=0
@@ -62,16 +62,16 @@ def get_cycles(ppath, name):
         else:
             remainder = end_time - seven_pm            ##  end after truring off the light in the evening
             nswitch = 1 + int(np.floor(remainder)/(12*3600))
-    else:                                              ## start  after truring off the light in the evening 
+    else:                                              ## start  after truring off the light in the evening
         if end_time < seven_am2:                       ##end before turning on the lights in the morning
             nswitch=0
         else:
             remainder = end_time - seven_am2           ####end after turning on the lights in the morning
-            nswitch = 1 + int(np.floor(remainder)/(12*3600))     
-    
-    switch_points = [0]          
+            nswitch = 1 + int(np.floor(remainder)/(12*3600))
+
+    switch_points = [0]
     cycle = {'light': [], 'dark':[]}
-    
+
     if hour >= 7 and hour < 19:
         # recording starts during light cycle
         a = 19*3600 - (hour*3600+mi*60+sec)
@@ -81,17 +81,17 @@ def get_cycles(ppath, name):
             cycle['dark'].append(switch_points[j:j+2])
         for j in range(0, nswitch, 2):
             cycle['light'].append(switch_points[j:j+2])
-        
-        
+
+
         ####################################################################
         if cycle['light']!=[] and cycle['light'][-1][-1]< (total_dur-1):
             cycle['dark'].append([cycle['light'][-1][-1],int(total_dur)])
         #########################I use this to fix the bug we do recording cross the light switch off point #################
-        
+
     elif hour < 7:
         # recording starts during in the earlier morning
-        
-       
+
+
         a = 7*3600 - (hour*3600+mi*60+sec)
         for j in range(nswitch):
             switch_points.append(a+j*12*3600)
@@ -103,7 +103,7 @@ def get_cycles(ppath, name):
         if cycle['light'][-1][-1]< (total_dur-1):
             cycle['dark'].append([cycle['light'][-1][-1],int(total_dur)])
         #########################I use this to fix the bug we do long recording 08.15.22#################
-            
+
     elif hour < 24:
         # recording starts after light switch off
         a = 31*3600 - (hour*3600+mi*60+sec)
@@ -112,45 +112,45 @@ def get_cycles(ppath, name):
         for j in range(0, nswitch, 2):
             cycle['dark'].append(switch_points[j:j+2])
         for j in range(1, nswitch, 2):
-            cycle['light'].append(switch_points[j:j+2])      
+            cycle['light'].append(switch_points[j:j+2])
 
-    return cycle        
-        
+    return cycle
+
 
 
 def load_stateidx(ppath, name, remidx):
     """ load the sleep state file of recording ppath/name
     @RETURN:
     M     -      sequency of sleep states
-    """   
+    """
     file = os.path.join(ppath, name, remidx)
-    
-    f = open(file, newline=None)    
+
+    f = open(file, newline=None)
     lines = f.readlines()
     f.close()
-    
+
     n = 0
     for l in lines:
         if re.match('\d', l):
             n = n+1
-            
+
     M = np.zeros(n)
     K = np.zeros(n)
-    
+
     i = 0
     for l in lines :
-        
+
         if re.search('^\s+$', l) :
             continue
         if re.search('\s*#', l) :
             continue
-        
+
         if re.match('\d+\s+-?\d+', l) :
             a = re.split('\s+', l)
             M[i] = int(a[0])
             K[i] = int(a[1])
             i += 1
-            
+
     return M,K
 
 
@@ -161,7 +161,7 @@ def rewrite_remidx(M, K, remidx) :
     replace the indices idx in the remidx file of recording name
     with the assignment given in states
     """
-   
+
     #if mode == 0 :
     #    outfile = os.path.join(ppath, name, 'remidx_' + name + '.txt')
     #else :
@@ -177,16 +177,16 @@ def rewrite_remidx(M, K, remidx) :
 
 def get_snr(ppath, name) :
     """
-    read and return SR from file $ppath/$name/info.txt 
+    read and return SR from file $ppath/$name/info.txt
     """
-    fid = open(os.path.join(ppath, name, 'info.txt'), newline=None)    
+    fid = open(os.path.join(ppath, name, 'info.txt'), newline=None)
     lines = fid.readlines()
     fid.close()
     values = []
     for l in lines :
         a = re.search("^" + 'SR' + ":" + "\s+(.*)", l)
         if a :
-            values.append(a.group(1))            
+            values.append(a.group(1))
     return float(values[0])
 
 
@@ -196,24 +196,24 @@ def laser_start_end(laser, SR=1525.88, intval=5) :
     print start and end index of laser stimulation periods\
     returns the tuple (istart, iend), both indices are inclusive,\
     i.e. part of the sequence
-    
+
     laser    -    laser, vector of 0s and 1s
     intval   -    min time interval [s] between two laser sequences
     """
     idx = np.nonzero(laser > 0.1)[0]
     if len(idx) == 0 :
         return ([], [])
-    
+
     idx2 = np.nonzero(np.diff(idx)*(1./SR) > intval)[0]
     istart = np.hstack([idx[0], idx[idx2+1]])
-    iend   = np.hstack([idx[idx2], idx[-1]])    
-    
+    iend   = np.hstack([idx[idx2], idx[-1]])
+
     return (istart, iend)
 
 
 def load_laser(ppath, name) :
     """load laser from ppath, name ...
-    @RETURN: @laser, sequency of 0's and 1's """ 
+    @RETURN: @laser, sequency of 0's and 1's """
     file = os.path.join(ppath, name, 'laser_'+name+'.mat')
     try:
         laser = np.array( h5py.File(file,'r').get('laser') )
@@ -258,13 +258,13 @@ class MainWindow(QMainWindow):
     def __init__(self, ppath, name, remidx):
         QMainWindow.__init__(self)
         #super(MainWindow, self).__init__()
-        
+
         self.index = 10
         self.ppath = ppath
         self.name  = name
         self.remidx = ''
         if self.remidx == '':
-            self.remidx = os.path.join(ppath, name, 'remidx_%s.txt' % name)            
+            self.remidx = os.path.join(ppath, name, 'remidx_%s.txt' % name)
         else:
             self.remidx = remidx
         self.pcollect_index = False
@@ -281,32 +281,32 @@ class MainWindow(QMainWindow):
         self.pbreak = False
         self.break_index = np.zeros((2,), dtype='int')
         self.setGeometry( QtCore.QRect(100, 100 , 2000, 1000 ))
-     
+
         #--------------------------------------------------- Create a plot item;
         #-------- This is essentially your graph paper where your graph is drawn
         #self.graph = pg.PlotItem()
-       
+
         #------------- Put your data inside PlotItem to get your actual plotting
         #self.graph.plot( self.dataPlot)
-       
+
         #------------------------- You are going to show your graph paper inside
         #---------------------------------- the GraphicsView widget of Pyqtgraph
         #self.view = pg.GraphicsView()
-       
+
         #--------------------------- if you are going to use multiple plot items
         #--------- in the same graphics view get layout and add items one by one
         #--------- for that uncomment bellow codes (1) ,(2) ,(3) and comment (4)
         #---------- self.lay  = pg.GraphicsLayout()                     #----(1)
         #---------- self.lay.addItem(self.graph)                        #----(2)
         #---------- self.view.setCentralItem(self.lay)                  #----(3)
- 
+
         #-------------------------------- If you display only one graph use this
         #self.view.setCentralItem(self.graph)                #----(4)
-       
+
         #---------------------------------------- Since we are using QMainWindow
         #--------------------------- put our view as CentralWidget in MainWindow
         #self.setCentralWidget(self.view)
-        
+
         # draw in all data for the first time
         self.show()
         self.load_recording()
@@ -315,60 +315,60 @@ class MainWindow(QMainWindow):
         self.plot_brainstate()
         self.plot_eeg()
         self.plot_treck()
-        
+
         # initial setup for live EEG, EMG
         self.graph_eeg.setRange(yRange=(-500, 500),  padding=None)
         self.graph_emg.setRange(yRange=(-500, 500),  padding=None)
-        
+
         # start video window:
         #self.video = Second(self)
         #self.video.show()
-        
-        
-        
+
+
+
     def gen_layout(self):
         # live EEG inspection and Annotation
-        self.graph_eeg = pg.PlotItem()    
+        self.graph_eeg = pg.PlotItem()
         self.graph_emg = pg.PlotItem()
         self.graph_ann = pg.PlotItem()
-        
+
         self.view = pg.GraphicsView()
-        self.lay  = pg.GraphicsLayout()             
-        self.lay_brainstate  = self.lay.addLayout() 
-        
+        self.lay  = pg.GraphicsLayout()
+        self.lay_brainstate  = self.lay.addLayout()
+
         #what's annotated, laser, and current visited timepoint
-        self.graph_treck = pg.PlotItem()   
+        self.graph_treck = pg.PlotItem()
         self.lay_brainstate.addItem(self.graph_treck)
         self.lay_brainstate.nextRow()
 
         # color-coded brainstate
         self.graph_brainstate = self.lay_brainstate.addPlot()
-        self.image_brainstate = pg.ImageItem() 
+        self.image_brainstate = pg.ImageItem()
         self.graph_brainstate.addItem(self.image_brainstate)
         self.lay_brainstate.nextRow()
-        
+
         # add whole spectrogram
         # self.graph_spectrum contains the image image_spectrum
         self.graph_spectrum = self.lay_brainstate.addPlot()
-        self.image_spectrum = pg.ImageItem()     
+        self.image_spectrum = pg.ImageItem()
         self.graph_spectrum.addItem(self.image_spectrum)
         self.lay_brainstate.nextRow()
-        
+
         # EMG Amplitude
-        self.graph_emgampl = self.lay_brainstate.addPlot()          
-        self.lay.nextRow()        
-        
-        # Add live EEG and EMG     
-        self.lay.nextRow()        
-        self.lay.addItem(self.graph_eeg) 
+        self.graph_emgampl = self.lay_brainstate.addPlot()
+        self.lay.nextRow()
+
+        # Add live EEG and EMG
+        self.lay.nextRow()
+        self.lay.addItem(self.graph_eeg)
         self.lay.nextRow()
         self.lay.addItem(self.graph_emg)
         self.lay.nextRow()
 
-        self.lay_ann = self.lay.addLayout()        
-        # add live spectrum        
+        self.lay_ann = self.lay.addLayout()
+        # add live spectrum
         self.graph_fft = self.lay_ann.addPlot()
-        self.image_fft = pg.ImageItem()        
+        self.image_fft = pg.ImageItem()
         self.graph_fft.addItem(self.image_fft)
         self.lay_ann.nextRow()
 
@@ -377,9 +377,9 @@ class MainWindow(QMainWindow):
 
         # explanation how layout in QtMainWindow is organized:
         # https://srinikom.github.io/pyside-docs/PySide/QtGui/QMainWindow.html
-        self.view.setCentralItem(self.lay)              
+        self.view.setCentralItem(self.lay)
         self.setCentralWidget(self.view)
-        
+
         # mix colormaps
         # the old colormap which I've used till 05/30/19:
         # pos = np.array([0, 0.2, 0.4, 0.6, 0.8])
@@ -404,26 +404,26 @@ class MainWindow(QMainWindow):
         """
         plot spectrogram and EMG amplitude for whole session
         """
-        
-        # clear plot and then reload ImageItem        
+
+        # clear plot and then reload ImageItem
         self.graph_spectrum.clear()
-        self.image_spectrum = pg.ImageItem() 
+        self.image_spectrum = pg.ImageItem()
         self.graph_spectrum.addItem(self.image_spectrum)
-        
-        # scale image to seconds, minutes or hours        
+
+        # scale image to seconds, minutes or hours
         self.image_spectrum.setImage(self.eeg_spec[0:self.ifreq,:].T)
         #self.image_spectrum.scale(self.fdt*scale, 1.0*self.fdx)
         # NEW:
-        tr = QtGui.QTransform()  
+        tr = QtGui.QTransform()
         tr.scale(self.fdt*scale, 1.0*self.fdx)
         self.image_spectrum.setTransform(tr)
         ###
-        
+
         # mousescroll only allowed along x axis
         self.graph_spectrum.vb.setMouseEnabled(x=True, y=False)
         limits = {'xMin': -1*self.fdt*scale, 'xMax': self.ftime[-1]*scale, 'yMin': 0, 'yMax': self.freq[self.ifreq]}
         self.graph_spectrum.vb.setLimits(**limits)
-        
+
         # label for y-axis
         ax = self.graph_spectrum.getAxis(name='left')
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
@@ -431,12 +431,12 @@ class MainWindow(QMainWindow):
         ax.setTicks([[(0, '0'), (10, '10'), (20, '20')]])
         # NEW:
         ax.setWidth(50)
-        
+
         # colormap
         self.image_spectrum.setLookupTable(self.lut_spectrum)
         # link graph with self.graph_brainstate
         self.graph_spectrum.setXLink(self.graph_brainstate.vb)
-        
+
         # plot EMG amplitude
         self.graph_emgampl.clear()
         self.graph_emgampl.plot(self.ftime*scale+scale*self.fdt/2.0, self.EMGAmpl)
@@ -450,7 +450,7 @@ class MainWindow(QMainWindow):
         ax.setLabel('EMG Ampl.', units='V', **labelStyle)
         #NEW:
         ax.setWidth(50)
-        # x-axis        
+        # x-axis
         ax = self.graph_emgampl.getAxis(name='bottom')
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         ax.setLabel('Time', units=scale_unit, **labelStyle)
@@ -458,20 +458,20 @@ class MainWindow(QMainWindow):
 
     def plot_brainstate(self, scale=1):
 
-        # clear plot and then reload ImageItem        
+        # clear plot and then reload ImageItem
         self.graph_brainstate.clear()
-        self.image_brainstate = pg.ImageItem() 
+        self.image_brainstate = pg.ImageItem()
         self.graph_brainstate.addItem(self.image_brainstate)
-        
-        # set image        
+
+        # set image
         self.image_brainstate.setImage(self.M.T)
         #self.image_brainstate.scale(self.fdt*scale,1)
         # NEW:
-        tr = QtGui.QTransform()  
+        tr = QtGui.QTransform()
         tr.scale(self.fdt*scale, 1)
         self.image_brainstate.setTransform(tr)
         #####
-        
+
         self.graph_brainstate.vb.setMouseEnabled(x=True, y=False)
         self.graph_brainstate.setXLink(self.graph_spectrum.vb)
         limits = {'xMin': -1*self.fdt*scale, 'xMax': self.ftime[-1]*scale, 'yMin': 0, 'yMax': 1}
@@ -483,16 +483,16 @@ class MainWindow(QMainWindow):
         ax.setTicks([[(0, ''), (1, '')]])
         #NEW:
         ax.setWidth(50)
-        
+
         ax = self.graph_brainstate.getAxis(name='bottom')
         ax.setTicks([[]])
-        
+
         self.image_brainstate.setLookupTable(self.lut_brainstate)
         #self.image_brainstate.setLevels([1, 5])
         self.image_brainstate.setLevels([0, 3])
 
 
-    def plot_treck(self, scale=1):     
+    def plot_treck(self, scale=1):
         """
         plot laser, currently visited state and annotated states
         """
@@ -502,7 +502,7 @@ class MainWindow(QMainWindow):
             self.graph_treck.plot(self.ftime*scale, self.laser, pen=(0,0,255))
 
         self.graph_treck.setXLink(self.graph_spectrum.vb)
-                        
+
         ax = self.graph_treck.getAxis(name='left')
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         ax.setLabel('Laser', units='', **labelStyle)
@@ -515,7 +515,7 @@ class MainWindow(QMainWindow):
         # remove ticks on x-axis
         ax = self.graph_treck.getAxis(name='bottom')
         ax.setTicks([[]])
-            
+
         # plot supplmental signal; for example, rem-online detection
         if self.psuppl:
             self.graph_treck.plot(self.ftime * scale, self.suppl_treck * 0.3, pen=(255, 150, 150))
@@ -528,7 +528,7 @@ class MainWindow(QMainWindow):
             a = int(d[0]/self.fdt)
             b = int(d[1]/self.fdt)
             self.graph_treck.plot(self.ftime[a:b+1]*scale, np.zeros((b-a+1,)), pen=pg.mkPen(width=8, color=(100, 100, 100)))
-        
+
         # plot currently annotated point
         self.graph_treck.plot([self.ftime[self.index]*scale + 0.5*self.fdt*scale], [0.0], pen=(0, 0, 0), symbolPen=(255, 0, 0), symbolBrush=(255, 0, 0),
                         symbolSize=5)
@@ -542,24 +542,24 @@ class MainWindow(QMainWindow):
         corresponds to the 5s window between the two "blue" points left and right
         to the center (blue) point.
         """
-        
+
         # the time as calculated by calculate_spectrum.m starts with '0'
-        # the first 2.5s bin is calculated based on 5s window. I think the "true" 
+        # the first 2.5s bin is calculated based on 5s window. I think the "true"
         # timepoint should therefore be the center of this window, i.e. 2.5s.
-        # That's why I add self.fdt (=2.5s); 
+        # That's why I add self.fdt (=2.5s);
         timepoint = self.ftime[self.index]+self.fdt
-        
+
         self.twin = 2*self.fdt
-        
+
         n = int(np.round((self.twin+self.fdt/2)/self.dt))
         i = int(np.round(timepoint / self.dt))
         ii = np.arange(i-n, i+n+1)
         t = np.arange(timepoint-n*self.dt, timepoint+n*self.dt+self.dt/2, self.dt)
-        
+
         # EEG
         self.graph_eeg.clear()
         self.graph_eeg.setRange(xRange=(t[0],t[-1]), padding=None)
-        self.graph_eeg.plot(t,self.EEG[ii]) 
+        self.graph_eeg.plot(t,self.EEG[ii])
         ax = self.graph_eeg.getAxis(name='left')
         # NEW:
         ax.setWidth(50)
@@ -567,16 +567,16 @@ class MainWindow(QMainWindow):
         ax.setLabel('EEG' + ' ' + str(self.eeg_pointer+1), units='V', **labelStyle)
         self.graph_eeg.vb.setMouseEnabled(x=False, y=True)
         ax = self.graph_eeg.getAxis(name='bottom')
-        ax.setTicks([[]])                   
-        
+        ax.setTicks([[]])
+
         # plot laser
         if self.pplot_laser == True:
-            self.graph_eeg.plot(t, self.laser_raw[ii]*self.eeg_amp*2, pen=(0,0,255))        
-        
+            self.graph_eeg.plot(t, self.laser_raw[ii]*self.eeg_amp*2, pen=(0,0,255))
+
         # EMG
         self.graph_emg.clear()
         self.graph_emg.setRange(xRange=(t[0],t[-1]), padding=None)
-        self.graph_emg.plot(t,self.EMG[ii])     
+        self.graph_emg.plot(t,self.EMG[ii])
         ax = self.graph_emg.getAxis(name='left')
         # NEW:
         ax.setWidth(50)
@@ -587,26 +587,26 @@ class MainWindow(QMainWindow):
         #ax.setLabel('Time', units='s', **labelStyle)
         #self.graph_emg.setXLink(vbox_eeg)
         self.graph_emg.vb.setMouseEnabled(x=False, y=True)
-        
+
         # indices for life spectrogram and brain state
         n = int(self.twin/self.fdt);
         i = self.index;
         ii = list(range(i-n,i+n+1))
-            
+
         # Live spectrogram
         # clear image
         self.graph_fft.clear()
-        self.image_fft = pg.ImageItem() 
+        self.image_fft = pg.ImageItem()
         self.graph_fft.addItem(self.image_fft)
         # set image
         self.image_fft.setImage(self.eeg_spec[0:self.ifreq,ii].T, scale=[1, 1.0*self.fdx])
-        #self.image_fft.scale(1, 1.0*self.fdx) 
+        #self.image_fft.scale(1, 1.0*self.fdx)
         # NEW:
-        tr = QtGui.QTransform()  
+        tr = QtGui.QTransform()
         tr.scale(1, 1.0*self.fdx)
         self.image_fft.setTransform(tr)
         ###
-        
+
         # set y-axis
         ax = self.graph_fft.getAxis(name='left')
         # NEW:
@@ -619,7 +619,7 @@ class MainWindow(QMainWindow):
 
         # set x-axis
         ax = self.graph_fft.getAxis(name='bottom')
-        ax.setTicks([[]])   
+        ax.setTicks([[]])
         # set colormap and range
         self.image_fft.setLookupTable(self.lut_spectrum)
         self.graph_fft.vb.setMouseEnabled(x=False, y=False)
@@ -633,14 +633,14 @@ class MainWindow(QMainWindow):
         ax = self.graph_ann.getAxis(name='left')
         # NEW:
         ax.setWidth(50)
-        labelStyle = {'color': '#FFF', 'font-size': '12pt'} 
-        ax.setLabel('State', units='', **labelStyle)       
+        labelStyle = {'color': '#FFF', 'font-size': '12pt'}
+        ax.setLabel('State', units='', **labelStyle)
         ax.setTicks([[(1, 'R'), (2, 'W'), (3, 'S')]])
 
         ax = self.graph_ann.getAxis(name='bottom')
-        #labelStyle = {'color': '#FFF', 'font-size': '12pt'} 
-        #ax.setLabel('Set state', units='', **labelStyle)       
-        ax.setTicks([[]])   
+        #labelStyle = {'color': '#FFF', 'font-size': '12pt'}
+        #ax.setLabel('Set state', units='', **labelStyle)
+        ax.setTicks([[]])
         self.graph_ann.vb.setMouseEnabled(x=False, y=False)
 
 
@@ -657,7 +657,7 @@ class MainWindow(QMainWindow):
                 self.index_list.append(self.index)
             else:
                 self.index_list = [self.index]
-        
+
         # cursor to the left
         elif event.key() == 16777234:
             if self.index >= 3:
@@ -669,16 +669,16 @@ class MainWindow(QMainWindow):
                 self.index_list.append(self.index)
             else:
                 self.index_list = [self.index]
-        
+
         # r - REM
-        elif event.key() == 82:            
+        elif event.key() == 82:
             self.M_old = self.M.copy()
             self.M[0,self.index_range()] = 1
             self.index_list = [self.index]
             self.pcollect_index = False
             self.plot_brainstate(self.tscale)
             self.plot_eeg()
-        
+
         # w - Wake
         elif event.key() == 87:
             self.M_old = self.M.copy()
@@ -687,7 +687,7 @@ class MainWindow(QMainWindow):
             self.pcollect_index = False
             self.plot_eeg()
             self.plot_brainstate(self.tscale)
-        
+
         # s or n - SWS/NREM
         elif event.key() == 78 or event.key() == 83:
             self.M_old = self.M.copy()
@@ -696,7 +696,7 @@ class MainWindow(QMainWindow):
             self.pcollect_index = False
             self.plot_eeg()
             self.plot_brainstate(self.tscale)
-            
+
         # z - revert back to previous annotation
         elif event.key() == 90:
             self.M = self.M_old.copy()
@@ -712,34 +712,34 @@ class MainWindow(QMainWindow):
             self.pcollect_index = False
             self.plot_eeg()
             self.plot_brainstate(self.tscale)
-            
-        # space: once space is pressed collect indices starting from space that 
+
+        # space: once space is pressed collect indices starting from space that
         # are visited with cursor
         elif event.key() == 32:
             self.pcollect_index = True
             self.index_list = [self.index]
-        
+
         # cursor down
         elif event.key() == 16777237:
             self.color_max -= self.color_max/10
             self.image_spectrum.setLevels((0, self.color_max))
-        
+
         # cursor up
         elif event.key() == 16777235:
             self.color_max += self.color_max/10
             self.image_spectrum.setLevels((0, self.color_max))
-       
-        # 1 - seconds scale    
+
+        # 1 - seconds scale
         elif event.key() == 49:
-            self.tscale = 1.0 
+            self.tscale = 1.0
             self.tunit = 's'
             self.plot_session(scale=1, scale_unit='s')
             self.plot_brainstate(scale=1)
             self.plot_treck(scale=1)
-            
+
         # 2 - mintues scale
         elif event.key() == 50:
-            self.tscale = 1/60.0 
+            self.tscale = 1/60.0
             self.tunit = 'min'
             self.plot_session(scale=1/60.0, scale_unit='min')
             self.plot_brainstate(scale=1/60.0)
@@ -747,45 +747,45 @@ class MainWindow(QMainWindow):
 
         # 3 - hours scale
         elif event.key() == 51:
-            self.tscale = 1/3600.0 
+            self.tscale = 1/3600.0
             self.tunit = 'h'
 
             self.plot_session(scale=1/3600.0, scale_unit='h')
             self.plot_brainstate(scale=1/3600.0)
-            self.plot_treck(scale=1/3600.0)        
-        
+            self.plot_treck(scale=1/3600.0)
+
         # f - save file
-        elif event.key() == 70:    
+        elif event.key() == 70:
             #rewrite_remidx(self.M, self.K, self.ppath, self.name, mode=0)
             rewrite_remidx(self.M, self.K, self.remidx)
             self.plot_brainstate(self.tscale)
             self.plot_eeg()
-            
+
         # h - help
         elif event.key() == 72:
             self.print_help()
-            
+
         # e - switch EEG channel
         elif event.key() == 69:
             self.lfp_pointer = -1
             num_eeg = len(self.EEG_list)
             if self.eeg_pointer < num_eeg-1:
-                self.eeg_pointer += 1               
+                self.eeg_pointer += 1
             else:
                 self.eeg_pointer = 0
 
             self.EEG = self.EEG_list[self.eeg_pointer]
             self.eeg_spec = self.eeg_spec_list[self.eeg_pointer]
-                
+
             self.plot_eeg()
             #self.plot_treck(self.tscale)
-            self.plot_session(scale=self.tscale, scale_unit=self.tunit)                
-    
+            self.plot_session(scale=self.tscale, scale_unit=self.tunit)
+
         # m - switch EMG channel
         elif event.key() == 77:
             num_emg = len(self.EMG_list)
             if self.emg_pointer < num_emg-1:
-                self.emg_pointer += 1               
+                self.emg_pointer += 1
             else:
                 self.emg_pointer = 0
 
@@ -793,8 +793,8 @@ class MainWindow(QMainWindow):
             self.EMGAmpl = self.EMGAmpl_list[self.emg_pointer]
 
             self.plot_eeg()
-            self.plot_session(scale=self.tscale, scale_unit=self.tunit)                
-        
+            self.plot_session(scale=self.tscale, scale_unit=self.tunit)
+
         # p - switch on/off laser [p]ulses
         elif event.key() == 80:
             if self.pplot_laser==True:
@@ -803,16 +803,16 @@ class MainWindow(QMainWindow):
                 self.pplot_laser = True
             self.plot_eeg()
             self.plot_treck(self.tscale)
-                        
+
         # l - turn on lfp channel
         elif event.key() == 76:
             self.eeg_pointer = -1
-            if len(self.LFP_list) > 0:                                
+            if len(self.LFP_list) > 0:
                 num_lfp = len(self.LFP_list)
                 if self.lfp_pointer < num_lfp-1:
                     self.lfp_pointer += 1
                 else:
-                    self.lfp_pointer = 0                    
+                    self.lfp_pointer = 0
                 self.EEG = self.LFP_list[self.lfp_pointer]
                 self.plot_eeg()
 
@@ -881,58 +881,58 @@ class MainWindow(QMainWindow):
             self.plot_session(scale=self.tscale, scale_unit=self.tunit)
 
         event.accept()
-        
-        
+
+
     def index_range(self):
         if len(self.index_list) == 1:
-            return self.index_list        
+            return self.index_list
         a = self.index_list[0]
-        b = self.index_list[-1]        
+        b = self.index_list[-1]
         if a<=b:
             return list(range(a,b+1))
         else:
             return list(range(b,a+1))
-        
+
 
     def mousePressEvent(self, QMouseEvent):
         pos = QMouseEvent.pos()
         # mouse left double-click on Spectrogram, EMG, or treck, or brainstate:
         # jump to the clicked point
         if QMouseEvent.type() == QtCore.QEvent.MouseButtonDblClick:
-        
+
             if self.graph_spectrum.sceneBoundingRect().contains(pos) \
             or self.graph_brainstate.sceneBoundingRect().contains(pos) \
             or self.graph_treck.sceneBoundingRect().contains(pos) or self.graph_emgampl.sceneBoundingRect().contains(pos):
                 mousePoint = self.graph_spectrum.vb.mapSceneToView(pos)
-                
+
                 self.index = int(mousePoint.x()/(self.fdt*self.tscale))
                 #self.index_list = [self.index]
-                
+
                 if self.pcollect_index == True:
                     self.index_list.append(self.index)
                 else:
                     self.index_list = [self.index]
-                                
+
                 #self.pcollect_index = True
                 self.plot_eeg()
                 self.plot_treck(self.tscale)
-            
-        
+
+
     def closeEvent(self, event):
         print("Closing...")
         #rewrite_remidx(self.M, self.K, self.ppath, self.name, mode=0)
         rewrite_remidx(self.M, self.K, self.remidx)
-        
-        
-    def openFileNameDialog(self):    
+
+
+    def openFileNameDialog(self):
         fileDialog = QFileDialog(self)
         fileDialog.setOption(QFileDialog.ShowDirsOnly, True)
         name = fileDialog.getExistingDirectory(self, "Choose Recording Directory")
-        (self.ppath, self.name) = os.path.split(name)        
+        (self.ppath, self.name) = os.path.split(name)
         print("Setting base folder %s and recording %s" % (self.ppath, self.name))
         self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
-        
-        
+
+
     def load_recording(self):
         """
         load recording: spectrograms, EEG, EMG, time information etc.
@@ -941,17 +941,17 @@ class MainWindow(QMainWindow):
             self.openFileNameDialog()
         # set title for window
         self.setWindowTitle(self.name)
-        
+
         # load EEG/EMG
         self.eeg_pointer = 0
         self.emg_pointer = 0
-        self.EEG_list = []  
+        self.EEG_list = []
         self.EMG_list = []
         self.EMGAmpl_list = []
-        
-        self.eeg_spec_list = []              
+
+        self.eeg_spec_list = []
         #self.eeg_amp_list = []
-        
+
         # load EEG1 and EMG1
         try:
             EEG1 = np.squeeze(so.loadmat(os.path.join(self.ppath, self.name, 'EEG.mat'))['EEG']).astype(np.float32)
@@ -961,15 +961,15 @@ class MainWindow(QMainWindow):
             EEGfile.close()
         #w0 = 1/500
         #w1 = 50 / 500
-        #EEG1 = sleepy.my_bpfilter(EEG1, w0, w1)        
+        #EEG1 = sleepy.my_bpfilter(EEG1, w0, w1)
         self.EEG_list.append(EEG1)
-        
+
         try:
             EMG1 = np.squeeze(so.loadmat(os.path.join(self.ppath, self.name, 'EMG.mat'))['EMG']).astype(np.float32)
         except:
             EMGfile = h5py.File(os.path.join(self.ppath, self.name, 'EMG.mat'), 'r+')
             EMG1 = np.squeeze(EMGfile['EMG'])
-            EMGfile.close()            
+            EMGfile.close()
         self.EMG_list.append(EMG1)
         # if existing, also load EEG2 and EMG2
         if os.path.isfile(os.path.join(self.ppath, self.name, 'EEG2.mat')):
@@ -983,16 +983,16 @@ class MainWindow(QMainWindow):
 
         self.EEG = self.EEG_list[0]
         self.EMG = self.EMG_list[0]
-        
+
         # median of EEG signal to scale the laser signal
         self.eeg_amp = np.median(np.abs(self.EEG))
-                       
+
         # load spectrogram / EMG amplitude
         if not(os.path.isfile(os.path.join(self.ppath, self.name, 'sp_' + self.name + '.mat'))):
             # spectrogram does not exist, generate it
             sleepy.calculate_spectrum(self.ppath, self.name, fres=0.5)
             print("Calculating spectrogram for recording %s\n" % self.name)
-        
+
         spec = so.loadmat(os.path.join(self.ppath, self.name, 'sp_' + self.name + '.mat'))
         self.eeg_spec_list.append(spec['SP'])
         if 'SP2' in spec:
@@ -1000,7 +1000,7 @@ class MainWindow(QMainWindow):
         #else:
         #    self.eeg_spec_list.append(spec['SP'])
         self.eeg_spec = self.eeg_spec_list[0]
-                
+
         self.ftime = spec['t'][0]
         self.fdt = spec['dt'][0][0]
         freq = np.squeeze(spec['freq'])
@@ -1008,7 +1008,7 @@ class MainWindow(QMainWindow):
         self.fdx = freq[1]-freq[0]
         self.mfreq = np.where((freq>=10) & (freq <= 500))[0]
         self.freq = freq #correct
-        
+
         self.emg_spec = so.loadmat(os.path.join(self.ppath, self.name, 'msp_' + self.name + '.mat'))
         EMGAmpl1 = np.sqrt(self.emg_spec['mSP'][self.mfreq,:].sum(axis=0))
         self.EMGAmpl_list.append(EMGAmpl1)
@@ -1018,7 +1018,7 @@ class MainWindow(QMainWindow):
         #else:
         #    self.EMGAmpl_list.append(EMGAmpl1)
         self.EMGAmpl = self.EMGAmpl_list[0]
-        
+
         # load LFP signals
         # get all LFP files
         self.lfp_pointer = -1
@@ -1050,7 +1050,7 @@ class MainWindow(QMainWindow):
 
         # load brain state
         #if not(os.path.isfile(os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt'))):
-        if not(os.path.isfile(os.path.join(self.ppath, self.name, self.remidx))): 
+        if not(os.path.isfile(os.path.join(self.ppath, self.name, self.remidx))):
             # predict brain state
             M,S = sleepy.sleep_state(self.ppath, self.name, pwrite=1, pplot=0)
         (A,self.K) = load_stateidx(self.ppath, self.name, self.remidx)
@@ -1061,12 +1061,12 @@ class MainWindow(QMainWindow):
         if A.shape[0] < self.nbin:
             A = np.pad(A, (0, self.nbin - len(A)), mode='constant', constant_values=0)
             self.K = np.pad(self.K, (0, self.nbin - len(self.K)), mode='constant', constant_values=0)
-        
-        
+
+
         self.M[0,:] = A[0:self.nbin]
         # backup for brainstate in case somethin goes wrong
         self.M_old = self.M.copy()
-                
+
         # load laser
         # laser signal in brainstate time
         self.laser = np.zeros((self.nbin,))
@@ -1098,7 +1098,7 @@ class MainWindow(QMainWindow):
                         i = int(np.round(i / self.fbin))
                         j = int(np.round(j / self.fbin))
                         self.suppl_treck[i:j + 1] = 1
-            # REM deprivation   
+            # REM deprivation
         elif os.path.isfile(os.path.join(self.ppath, self.name, 'pull_' + self.name + '.mat')):
             self.psuppl = True
             self.suppl_treck = np.zeros((self.nbin,))
@@ -1108,28 +1108,28 @@ class MainWindow(QMainWindow):
                 for (i, j) in zip(start_idx, end_idx):
                     i = int(np.round(i / self.fbin))
                     j = int(np.round(j / self.fbin))
-                    self.suppl_treck[i:j + 1] = 1                                    
+                    self.suppl_treck[i:j + 1] = 1
             ##################################
         else:
             self.laser_raw = np.zeros((len(self.EEG),), dtype='int8')
-            
+
         # load information of light/dark cycles
         self.dark_cycle = get_cycles(self.ppath, self.name)['dark']
-                
+
         # max color for spectrogram
         self.color_max = np.max(self.eeg_spec)
-        
 
-                
-    def print_help(self):        
+
+
+    def print_help(self):
         print("""
         usage
-        
+
         to start run
         "python sleep_annotation_qt.py"
         or
         "python sleep_annotation_qt.py /folder/to/your/recording"
-        
+
         key actions:
         h     -     print help
         r     -     REM
@@ -1155,8 +1155,8 @@ class MainWindow(QMainWindow):
         *     -     redo automatic brain state classification
         cursor left, right - go to left, right
         cursor up,down     - change color range of EEG spectrogram
-        
-        mouse actions: 
+
+        mouse actions:
         scroll on spectrogram: zoom in / out
         scroll on EMG Ampl.: Change Amplitude of EMG
         scroll on EEG,EMG: change amplitude
@@ -1188,7 +1188,7 @@ class MainWindow(QMainWindow):
 # elif len(params) == 1:
 #     if re.match('.*\/$', params[0]):
 #         params[0] = params[0][:-1]
-#     (ppath, name) = os.path.split(params[0])      
+#     (ppath, name) = os.path.split(params[0])
 # else:
 #     ppath = params[0]
 #     name  = params[1]
@@ -1210,15 +1210,15 @@ if (len(params) == 0) :
     remidx = ''
 elif len(params) == 1:
     if re.match('.*\/$', params[0]):
-        params[0] = params[0][:-1]        
-        
+        params[0] = params[0][:-1]
+
     if os.path.isdir(params[0]):
-        (ppath, name) = os.path.split(params[0])      
+        (ppath, name) = os.path.split(params[0])
         remidx = 'remidx_' + name + '.txt'
     else:
-        (folder, remidx) = os.path.split(params[0])      
+        (folder, remidx) = os.path.split(params[0])
         (ppath, name) = os.path.split(folder)
-        
+
 
 print('Starting program for recording %s with annotation file %s' % (name, remidx))
 
