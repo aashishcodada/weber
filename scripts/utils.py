@@ -70,7 +70,7 @@ class EagerSubjDataset(data.Dataset):
         return self.data[idx], self.labels[idx]
 
 # first used in exploration-022.ipynb to group clip-level arrays into per-patient sequences
-def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor)->list[tuple]:
+def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor, skip=1)->list[tuple]:
     """Group clip-level arrays into per-patient sequences.
 
     Parameters
@@ -86,10 +86,13 @@ def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor)->li
         A list of tuples, where each tuple contains the patient-level sequences for the corresponding input arrays.
     """
     idxs = pts.n_good_clips.cumsum().values
-    assert all(len(array) == idxs[-1] for array in arrays), "All input arrays must have the same length as the total number of clips."
+    assert all(len(array) == (idxs[-1]-1)//skip+1 for array in arrays), (
+        "All input arrays must have the same length as the total number of clips (after accounting for skip), "
+        f" got {[len(array) for array in arrays]} with expected length {(idxs[-1]-1)//skip+1}"
+    )
 
     idxs = np.r_[0, idxs] # add 0 at the beginning to represent the start index of the first patient
-    pt_list = [tuple(array[idxs[i]:idxs[i+1]] for array in arrays) for i in range(len(idxs)-1)]
+    pt_list = [tuple(array[idxs[i]//skip:idxs[i+1]//skip] for array in arrays) for i in range(len(idxs)-1)]
     return pt_list
 
 # region COMPUTATIONS
@@ -219,6 +222,41 @@ def get_hr(clip:np.ndarray)->float:
     pks, _ = sig.find_peaks(autocorr, height=HMIN, distance=60*FS/BPM_MAX) # find peaks in autocorr, with min distance corresponding to max HR
     pks_filt = pks[pks>60*FS/BPM_MAX]
     return 60*FS/pks_filt[0] if len(pks_filt) > 0 else np.nan # convert lag of first valid peak to BPM, or return NaN if no valid peaks
+
+def psd(X, fs, chunk=25_000):
+    N, T = X.shape
+    freqs = np.fft.rfftfreq(T, 1/fs)
+    window = np.hanning(T).astype(np.float32)
+    win_pow = np.mean(window**2)
+
+    out = np.empty((N, len(freqs)), dtype=np.float32)
+    for start in tqdm(range(0, N, chunk), desc='Computing PSD'):
+        end = min(start + chunk, N)
+        x = np.asarray(X[start:end], dtype=np.float32)
+        x = x - x.mean(axis=-1, keepdims=True)
+        fft = np.fft.rfft(x * window, axis=1)
+        out[start:end] = (np.abs(fft)**2) / (T * win_pow*fs)
+
+    out[:, 1:-1] *= 2 # correct for dropped negative freqs
+    return freqs, out
+
+def psd_welch(X, fs, df=1, chunk=25_000):
+    N, T = X.shape
+    assert df >= fs/T, f'df must be greater than frequency resolution {fs/T:.4f} Hz'
+
+    freqs = np.fft.rfftfreq(int(fs//df), 1/fs)
+    out = np.empty((N, len(freqs)), dtype=np.float32)
+
+    checked_freqs = False
+    for start in tqdm(range(0, N, chunk), desc='Computing PSD'):
+        end = min(start + chunk, N)
+        x = np.asarray(X[start:end], dtype=np.float32)
+        wf, out[start:end] = sig.welch(x, fs=fs, nperseg=128/df)
+
+        if not checked_freqs:
+            assert (wf == freqs).all(), 'Frequency bins do not match expected {freqs}, got {wf}'
+            checked_freqs = True
+    return freqs, out
 
 def bandpower(X, band, fs:int, chunk_size:int=25_000, dtype=np.float32)->np.ndarray:
     """
