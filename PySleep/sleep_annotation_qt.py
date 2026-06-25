@@ -23,7 +23,6 @@ import torch
 sys.path.insert(0, '/Users/Aashu/Library/CloudStorage/GoogleDrive-aashishc975@gmail.com/My Drive/weber/')
 import scripts.utils
 import sleepy
-import pdb
 
 
 
@@ -134,7 +133,7 @@ def load_stateidx(ppath, name, remidx):
 
     n = 0
     for l in lines:
-        if re.match('\d', l):
+        if re.match(r'\d', l):
             n = n+1
 
     M = np.zeros(n)
@@ -143,13 +142,13 @@ def load_stateidx(ppath, name, remidx):
     i = 0
     for l in lines :
 
-        if re.search('^\s+$', l) :
+        if re.search(r'^\s+$', l) :
             continue
-        if re.search('\s*#', l) :
+        if re.search(r'\s*#', l) :
             continue
 
-        if re.match('\d+\s+-?\d+', l) :
-            a = re.split('\s+', l)
+        if re.match(r'\d+\s+-?\d+', l) :
+            a = re.split(r'\s+', l)
             M[i] = int(a[0])
             K[i] = int(a[1])
             i += 1
@@ -187,7 +186,7 @@ def get_snr(ppath, name) :
     fid.close()
     values = []
     for l in lines :
-        a = re.search("^" + 'SR' + ":" + "\s+(.*)", l)
+        a = re.search(r"^" + 'SR' + ":" + r"\s+(.*)", l)
         if a :
             values.append(a.group(1))
     return float(values[0])
@@ -391,14 +390,17 @@ class MainWindow(QMainWindow):
         #    dtype=np.ubyte)
 
         # new colormap
-        color = np.array([[0, 0, 0, 200], [0, 255, 255, 200], [150, 0, 255, 200], [150, 150, 150, 200]], dtype=np.ubyte)
+        # color = np.array([[0, 0, 0, 200], [0, 255, 255, 200], [150, 0, 255, 200], [150, 150, 150, 200]], dtype=np.ubyte)
+
+        color = np.array(["#790eff", "#ff00a2", "#001AFF", "#000000", "#6affff"]) # W, N1, N2, N3, R
         pos = np.linspace(0, 1, color.shape[0])
         cmap = pg.ColorMap(pos, color)
         self.lut_brainstate = cmap.getLookupTable(0, 1, color.shape[0])
 
-        pos = np.array([0., 0.05, .2, .4, .6, .9])
-        color = np.array([[0, 0, 0, 255], [0,0,128,255], [0,255,0,255], [255,255,0, 255], (255,165,0,255), (255,0,0, 255)], dtype=np.ubyte)
-        cmap = pg.ColorMap(pos, color)
+        # pos = np.array([0., 0.05, .2, .4, .6, .9])
+        # color = np.array([[0, 0, 0, 255], [0,0,128,255], [0,255,0,255], [255,255,0, 255], (255,165,0,255), (255,0,0, 255)], dtype=np.ubyte)
+        # cmap = pg.ColorMap(pos, color)
+        cmap = pg.colormap.get('viridis')
         self.lut_spectrum = cmap.getLookupTable(0.0, 1.0, 256)
 
 
@@ -414,8 +416,11 @@ class MainWindow(QMainWindow):
         self.graph_spectrum.addItem(self.image_spectrum)
 
         # scale image to seconds, minutes or hours
-        self.image_spectrum.setImage(self.eeg_spec[0:self.ifreq,:].T)
-        #self.image_spectrum.scale(self.fdt*scale, 1.0*self.fdx)
+        spec = self.eeg_spec[0:self.ifreq,:].T
+        spec = 10*np.log10(spec+1e-12) # convert to dB with a floor of -120 dB
+        self.image_spectrum.setImage(spec)
+        self.image_spectrum.setLevels((self.color_min, self.color_max))
+        # self.image_spectrum.scale(self.fdt*scale, 1.0*self.fdx)
         # NEW:
         tr = QtGui.QTransform()
         tr.scale(self.fdt*scale, 1.0*self.fdx)
@@ -492,7 +497,7 @@ class MainWindow(QMainWindow):
 
         self.image_brainstate.setLookupTable(self.lut_brainstate)
         #self.image_brainstate.setLevels([1, 5])
-        self.image_brainstate.setLevels([0, 3])
+        self.image_brainstate.setLevels([0, 4])
 
 
     def plot_treck(self, scale=1):
@@ -546,28 +551,35 @@ class MainWindow(QMainWindow):
         to the center (blue) point.
         """
 
-        # the time as calculated by calculate_spectrum.m starts with '0'
-        # the first 2.5s bin is calculated based on 5s window. I think the "true"
-        # timepoint should therefore be the center of this window, i.e. 2.5s.
-        # That's why I add self.fdt (=2.5s);
-        timepoint = self.ftime[self.index]+self.fdt
+        # # the time as calculated by calculate_spectrum.m starts with '0'
+        # # the first 2.5s bin is calculated based on 5s window. I think the "true"
+        # # timepoint should therefore be the center of this window, i.e. 2.5s.
+        # # That's why I add self.fdt (=2.5s);
+        # timepoint = self.ftime[self.index] +self.fdt
 
-        self.twin = 2*self.fdt
+        # self.twin = 2*self.fdt
 
-        n = int(np.round((self.twin+self.fdt/2)/self.dt))
-        i = int(np.round(timepoint / self.dt))
-        ii = np.arange(i-n, i+n+1)
-        t = np.arange(timepoint-n*self.dt, timepoint+n*self.dt+self.dt/2, self.dt)
+        # n = int(np.round((self.twin+self.fdt/2)/self.dt))
+        # i = int(np.round(timepoint / self.dt))
+        # ii = np.arange(i-n, i+n+1)
+        # t = np.arange(timepoint-n*self.dt, timepoint+n*self.dt+self.dt/2, self.dt)
+
+        timepoint = self.ftime[self.index]
+        n = int(self.fdt/self.dt)# number of indices corresponding to 2.5 windows on either side of the current timepoint
+        i = int(timepoint / self.dt) # index of the current timepoint in the EEG/EMG data
+        ii = np.arange(i-2*n, i+3*n+1) # indices for the EEG/
+        t = ii*self.dt
 
         # EEG
         self.graph_eeg.clear()
         self.graph_eeg.setRange(xRange=(t[0],t[-1]), padding=None)
+        self.graph_eeg.vb.enableAutoRange(axis='y')
         self.graph_eeg.plot(t,self.EEG[ii])
         ax = self.graph_eeg.getAxis(name='left')
         # NEW:
         ax.setWidth(50)
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
-        ax.setLabel('EEG' + ' ' + str(self.eeg_pointer+1), units='V', **labelStyle)
+        ax.setLabel(self.EEG_labels[self.eeg_pointer], units='norm. V', **labelStyle)
         self.graph_eeg.vb.setMouseEnabled(x=False, y=True)
         ax = self.graph_eeg.getAxis(name='bottom')
         ax.setTicks([[]])
@@ -579,12 +591,13 @@ class MainWindow(QMainWindow):
         # EMG
         self.graph_emg.clear()
         self.graph_emg.setRange(xRange=(t[0],t[-1]), padding=None)
+        self.graph_emg.vb.enableAutoRange(axis='y')
         self.graph_emg.plot(t,self.EMG[ii])
         ax = self.graph_emg.getAxis(name='left')
         # NEW:
         ax.setWidth(50)
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
-        ax.setLabel('EMG' + ' ' + str(self.emg_pointer+1), units='V', **labelStyle)
+        ax.setLabel(self.EMG_labels[self.emg_pointer], units='norm. V', **labelStyle)
         ax = self.graph_emg.getAxis(name='bottom')
         #labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         #ax.setLabel('Time', units='s', **labelStyle)
@@ -592,8 +605,8 @@ class MainWindow(QMainWindow):
         self.graph_emg.vb.setMouseEnabled(x=False, y=True)
 
         # indices for life spectrogram and brain state
-        n = int(self.twin/self.fdt);
-        i = self.index;
+        n = 2 # int(self.twin/self.fdt)
+        i = self.index
         ii = list(range(i-n,i+n+1))
 
         # Live spectrogram
@@ -602,7 +615,9 @@ class MainWindow(QMainWindow):
         self.image_fft = pg.ImageItem()
         self.graph_fft.addItem(self.image_fft)
         # set image
-        self.image_fft.setImage(self.eeg_spec[0:self.ifreq,ii].T, scale=[1, 1.0*self.fdx])
+        spec = self.eeg_spec[0:self.ifreq,ii].T
+        spec = 10*np.log10(spec+1e-12) # convert to dB with a floor of -120 dB
+        self.image_fft.setImage(spec, scale=[1, 1.0*self.fdx])
         #self.image_fft.scale(1, 1.0*self.fdx)
         # NEW:
         tr = QtGui.QTransform()
@@ -626,19 +641,19 @@ class MainWindow(QMainWindow):
         # set colormap and range
         self.image_fft.setLookupTable(self.lut_spectrum)
         self.graph_fft.vb.setMouseEnabled(x=False, y=False)
-        self.image_fft.setLevels((0, self.color_max))
+        self.image_fft.setLevels((self.color_min, self.color_max))
 
         # Sleep Stage annotation
         self.graph_ann.clear()
         # PlotItem inherits all functions from ViewBox; setRange is a method of ViewBox
-        self.graph_ann.setRange(yRange=(1, 3), xRange=(0,5), padding=None)
+        self.graph_ann.setRange(yRange=(0, 4), xRange=(0,5), padding=None)
         self.graph_ann.plot(np.arange(0,5)+0.5, self.M[0,ii], name = 'Ann', pen=(255,0,0), symbolPen='w')
         ax = self.graph_ann.getAxis(name='left')
         # NEW:
         ax.setWidth(50)
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         ax.setLabel('State', units='', **labelStyle)
-        ax.setTicks([[(1, 'R'), (2, 'W'), (3, 'S')]])
+        ax.setTicks([[(0, 'W'), (1, 'N1'), (2, 'N2'), (3, 'N3'), (4, 'R')]])
 
         ax = self.graph_ann.getAxis(name='bottom')
         #labelStyle = {'color': '#FFF', 'font-size': '12pt'}
@@ -724,13 +739,34 @@ class MainWindow(QMainWindow):
 
         # cursor down
         elif event.key() == 16777237:
-            self.color_max -= self.color_max/10
-            self.image_spectrum.setLevels((0, self.color_max))
+            self.color_max -= 5
+            self.image_spectrum.setLevels((self.color_min, self.color_max))
+            self.image_fft.setLevels((self.color_min, self.color_max))
 
         # cursor up
         elif event.key() == 16777235:
-            self.color_max += self.color_max/10
-            self.image_spectrum.setLevels((0, self.color_max))
+            self.color_max += 5
+            self.image_spectrum.setLevels((self.color_min, self.color_max))
+            self.image_fft.setLevels((self.color_min, self.color_max))
+
+        # minus
+        elif event.key() == QtCore.Qt.Key_Minus:
+            self.color_min -= 5
+            self.image_spectrum.setLevels((self.color_min, self.color_max))
+            self.image_fft.setLevels((self.color_min, self.color_max))
+
+        # plus (or rather equals but whatever)
+        elif event.key() == QtCore.Qt.Key_Equal:
+            self.color_min += 5
+            self.image_spectrum.setLevels((self.color_min, self.color_max))
+            self.image_fft.setLevels((self.color_min, self.color_max))
+
+        # plus (or rather equals but whatever)
+        elif event.key() == QtCore.Qt.Key_Plus:
+            self.color_min = -50
+            self.color_max = 0
+            self.image_spectrum.setLevels((self.color_min, self.color_max))
+            self.image_fft.setLevels((self.color_min, self.color_max))
 
         # 1 - seconds scale
         elif event.key() == 49:
@@ -924,7 +960,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         print("Closing...")
         #rewrite_remidx(self.M, self.K, self.ppath, self.name, mode=0)
-        rewrite_remidx(self.M, self.K, self.remidx)
+        # rewrite_remidx(self.M, self.K, self.remidx)
 
 
     def openFileNameDialog(self):
@@ -932,7 +968,7 @@ class MainWindow(QMainWindow):
         fileDialog.setOption(QFileDialog.ShowDirsOnly, True)
         name = fileDialog.getExistingDirectory(self, "Choose Recording Directory")
         (self.ppath, self.name) = os.path.split(name)
-        print("Setting base folder %s and recording %s" % (self.ppath, self.name))
+        print(f"Setting base folder {self.ppath} and recording {self.name}")
         self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
 
 
@@ -1022,7 +1058,7 @@ class MainWindow(QMainWindow):
         # set title for window
         self.setWindowTitle(self.name)
 
-        # load EEG/EMG
+        # load EEG/EMGx
         self.eeg_pointer = 0
         self.emg_pointer = 0
         self.EEG_list = []
@@ -1198,7 +1234,8 @@ class MainWindow(QMainWindow):
 
         # max color for spectrogram
         self.color_max = np.max(self.eeg_spec)
-
+        self.EEG_labels = np.array([f'EMG{i+1}' for i in range(len(self.EEG_list))])
+        self.EMG_labels = np.array([f'EMG{i+1}' for i in range(len(self.EMG_list))])
 
 
     def print_help(self):
@@ -1234,7 +1271,9 @@ class MainWindow(QMainWindow):
         $     -     recording break goes till end
         *     -     redo automatic brain state classification
         cursor left, right - go to left, right
-        cursor up,down     - change color range of EEG spectrogram
+        cursor up,down     - change color max limit of EEG spectrogram
+        =, -               - change color min limit of EEG spectrogram (up, down respectively)
+        +    -     reset color min/max limit of EEG spectrogram
 
         mouse actions:
         scroll on spectrogram: zoom in / out
@@ -1251,36 +1290,8 @@ class MainWindow(QMainWindow):
         print("")
         print("Content of info.txt file of recording %s." % self.name)
         for line in lines:
-            if not re.match('^\s+$', line):
+            if not re.match(r'^\s+$', line):
                 print(line)
-
-
-
-###############################################################################
-# some input parameter management #############################################
-###############################################################################
-###############################################################################
-# some input parameter management
-# params = sys.argv[1:]
-# if (len(params) == 0) :
-#     ppath = ''
-#     name = ''
-# elif len(params) == 1:
-#     if re.match('.*\/$', params[0]):
-#         params[0] = params[0][:-1]
-#     (ppath, name) = os.path.split(params[0])
-# else:
-#     ppath = params[0]
-#     name  = params[1]
-
-# app = QtGui.QApplication([])
-# w = MainWindow(ppath, name)
-# w.show()
-# app.exec_()
-
-
-
-
 
 
 params = sys.argv[1:]
@@ -1289,7 +1300,7 @@ if (len(params) == 0) :
     name = ''
     remidx = ''
 elif len(params) == 1:
-    if re.match('.*\/$', params[0]):
+    if re.match(r'.*\/$', params[0]):
         params[0] = params[0][:-1]
 
     if os.path.isdir(params[0]):
