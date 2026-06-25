@@ -19,6 +19,9 @@ import scipy.io as so
 import os
 import re
 import h5py
+import torch
+sys.path.insert(0, '/Users/Aashu/Library/CloudStorage/GoogleDrive-aashishc975@gmail.com/My Drive/weber/')
+import scripts.utils
 import sleepy
 import pdb
 
@@ -309,7 +312,7 @@ class MainWindow(QMainWindow):
 
         # draw in all data for the first time
         self.show()
-        self.load_recording()
+        self.load_recording_from_torch()
         self.gen_layout()
         self.plot_session()
         self.plot_brainstate()
@@ -931,6 +934,83 @@ class MainWindow(QMainWindow):
         (self.ppath, self.name) = os.path.split(name)
         print("Setting base folder %s and recording %s" % (self.ppath, self.name))
         self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
+
+
+    def load_recording_from_torch(self):
+        FS:int = 128
+        DF:float = 0.5
+
+         # unlike in the original paradigm, all the infomration needed is in one file:
+        if self.name == '':
+            name = QFileDialog.getOpenFileName(self, "Choose Recording File", filter="Torch Files (*.pt *.pth)")[0]
+            (self.ppath, self.name) = os.path.split(name)
+            print(f"Setting base folder {self.ppath} and recording {self.name}")
+            # self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
+
+        # set title for window
+        self.setWindowTitle(self.name)
+        patient:dict[str, torch.Tensor] = torch.load(os.path.join(self.ppath, self.name))
+        pt_data, pt_labels = patient['DATA'], patient['LABEL']
+        n_clips, n_time, n_feats = pt_data.shape
+
+        # load EEG (and EMG, but for now just make them identical)
+        self.eeg_pointer = 0
+        self.emg_pointer = 1
+        self.EEG_list:list[np.ndarray] = list(pt_data.flatten(end_dim=1).numpy().T) # N,T,F tensor -> F-element list of NxT, ndarrays
+        self.EMG_list:list[np.ndarray] = self.EEG_list # just make them identical for now
+
+        self.EEG_labels = np.array([f'EMG{i+1}' for i in range(n_feats)])
+        self.EMG_labels = np.array([f'EMG{i+1}' for i in range(n_feats)])
+        custom_labels = np.array(['C3', 'C4', 'EMG', 'ECG', 'EOGL', 'EOGR'])
+        self.EEG_labels[:len(custom_labels)] = custom_labels
+        self.EMG_labels[:len(custom_labels)] = custom_labels
+
+        self.EEG = self.EEG_list[self.eeg_pointer]
+        self.EMG = self.EMG_list[self.emg_pointer]
+        self.eeg_amp:float = np.median(np.abs(self.EEG)) # median of EEG signal to scale the laser signal
+
+        # compute EEG spectrograms and load into object
+        f_spec, spec = scripts.utils.psd_welch(pt_data.permute(2,0,1).flatten(end_dim=1), fs=FS, df=DF) # -> (FxC, freqs) ndarray
+        self.eeg_spec_list = list(spec.reshape(n_feats, n_clips, -1).transpose(0,2,1)) # -> F-element list of (freqs, C) ndarrays
+        self.eeg_spec = self.eeg_spec_list[0]
+        self.ftime = np.r_[:n_clips] * n_time / FS
+        self.fdt = n_time / FS
+        self.ifreq = np.where(f_spec<=25)[0][-1]
+        self.fdx = DF
+        self.mfreq = np.where((f_spec>=10) & (f_spec <= 500))[0]
+        self.freq = f_spec
+
+        # do the same for EMG,
+        # self.emg_spec = self.eeg_spec # just make them identical for now
+        self.EMGAmpl_list = [np.sqrt(mspec[self.mfreq,:].sum(axis=0)) for mspec in self.eeg_spec_list]
+        self.EMGAmpl = self.EMGAmpl_list[0]
+
+        # we don't have LFPs so just leave it blank
+        self.lfp_pointer = -1
+        self.LFP_list = []
+
+        # time and frequency information
+        self.nbin = len(self.ftime)
+        self.SR = FS
+        self.dt = 1.0 / FS
+        self.fbin = n_time if n_time % 2 == 0 else n_time + 1
+
+        # labels
+        self.M = pt_labels.numpy()[np.newaxis, :]
+        self.M_old = self.M.copy()
+        self.K = np.zeros(self.nbin, dtype='int')
+
+        # we don't have a or suppl. track, but initialize anyway
+        self.laser = np.zeros(self.nbin)
+        self.laser_raw = np.zeros(len(self.EEG))
+        self.pplot_laser = False
+        self.suppl_treck = []
+        self.psuppl = False
+        self.dark_cycle = [(0,0)]
+
+        self.color_min = -40 # dB
+        self.color_max = 0 # dB
+        return
 
 
     def load_recording(self):
