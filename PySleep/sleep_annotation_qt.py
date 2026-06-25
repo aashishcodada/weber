@@ -20,10 +20,28 @@ import os
 import re
 import h5py
 import torch
-sys.path.insert(0, '/Users/Aashu/Library/CloudStorage/GoogleDrive-aashishc975@gmail.com/My Drive/weber/')
-import scripts.utils
+import tqdm
 import sleepy
+import scipy.signal
 
+def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
+    N, T = X.shape
+    assert df >= fs/T, f'df must be greater than frequency resolution {fs/T:.4f} Hz'
+
+    freqs = np.fft.rfftfreq(int(fs//df), 1/fs)
+    out = np.empty((N, len(freqs)), dtype=np.float32)
+
+    checked_freqs = False
+    itr = tqdm(range(0, N, chunk), desc='Computing PSD') if verbose else range(0, N, chunk)
+    for start in itr:
+        end = min(start + chunk, N)
+        x = np.asarray(X[start:end], dtype=np.float32)
+        wf, out[start:end] = scipy.signal.welch(x, fs=fs, nperseg=128/df)
+
+        if not checked_freqs:
+            assert (wf == freqs).all(), 'Frequency bins do not match expected {freqs}, got {wf}'
+            checked_freqs = True
+    return freqs, out
 
 
 def get_cycles(ppath, name):
@@ -1006,7 +1024,7 @@ class MainWindow(QMainWindow):
         self.eeg_amp:float = np.median(np.abs(self.EEG)) # median of EEG signal to scale the laser signal
 
         # compute EEG spectrograms and load into object
-        f_spec, spec = scripts.utils.psd_welch(pt_data.permute(2,0,1).flatten(end_dim=1), fs=FS, df=DF) # -> (FxC, freqs) ndarray
+        f_spec, spec = psd_welch(pt_data.permute(2,0,1).flatten(end_dim=1), fs=FS, df=DF) # -> (FxC, freqs) ndarray
         self.eeg_spec_list = list(spec.reshape(n_feats, n_clips, -1).transpose(0,2,1)) # -> F-element list of (freqs, C) ndarrays
         self.eeg_spec = self.eeg_spec_list[0]
         self.ftime = np.r_[:n_clips] * n_time / FS
