@@ -240,7 +240,7 @@ def psd(X, fs, chunk=25_000):
     out[:, 1:-1] *= 2 # correct for dropped negative freqs
     return freqs, out
 
-def psd_welch(X, fs, df=1, chunk=25_000):
+def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
     N, T = X.shape
     assert df >= fs/T, f'df must be greater than frequency resolution {fs/T:.4f} Hz'
 
@@ -248,7 +248,8 @@ def psd_welch(X, fs, df=1, chunk=25_000):
     out = np.empty((N, len(freqs)), dtype=np.float32)
 
     checked_freqs = False
-    for start in tqdm(range(0, N, chunk), desc='Computing PSD'):
+    itr = tqdm(range(0, N, chunk), desc='Computing PSD') if verbose else range(0, N, chunk)
+    for start in itr:
         end = min(start + chunk, N)
         x = np.asarray(X[start:end], dtype=np.float32)
         wf, out[start:end] = sig.welch(x, fs=fs, nperseg=128/df)
