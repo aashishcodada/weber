@@ -585,7 +585,7 @@ class MainWindow(QMainWindow):
         ax.setTicks([[]])
 
         # plot laser
-        if self.pplot_laser == True:
+        if self.pplot_laser:
             self.graph_eeg.plot(t, self.laser_raw[ii]*self.eeg_amp*2, pen=(0,0,255))
 
         # EMG
@@ -683,7 +683,7 @@ class MainWindow(QMainWindow):
             self.K[self.index] = 1
             self.plot_eeg()
             self.plot_treck(self.tscale)
-            if self.pcollect_index == True:
+            if self.pcollect_index:
                 self.index_list.append(self.index)
             else:
                 self.index_list = [self.index]
@@ -836,7 +836,7 @@ class MainWindow(QMainWindow):
 
         # p - switch on/off laser [p]ulses
         elif event.key() == 80:
-            if self.pplot_laser==True:
+            if self.pplot_laser:
                 self.pplot_laser = False
             else:
                 self.pplot_laser = True
@@ -947,7 +947,7 @@ class MainWindow(QMainWindow):
                 self.index = int(mousePoint.x()/(self.fdt*self.tscale))
                 #self.index_list = [self.index]
 
-                if self.pcollect_index == True:
+                if self.pcollect_index:
                     self.index_list.append(self.index)
                 else:
                     self.index_list = [self.index]
