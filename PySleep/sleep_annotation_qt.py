@@ -20,7 +20,7 @@ import os
 import re
 import h5py
 import torch
-import tqdm
+from tqdm import tqdm
 import scipy.signal
 
 def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
@@ -44,18 +44,13 @@ def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
 
 # Object holding the GUI window
 class MainWindow(QMainWindow):
-    def __init__(self, ppath, name, remidx):
+    def __init__(self, ppath, name):
         QMainWindow.__init__(self)
         #super(MainWindow, self).__init__()
 
         self.index = 10
         self.ppath = ppath
         self.name  = name
-        self.remidx = ''
-        if self.remidx == '':
-            self.remidx = os.path.join(ppath, name, 'remidx_%s.txt' % name)
-        else:
-            self.remidx = remidx
         self.pcollect_index = False
         self.index_list = [self.index]
         self.tscale = 1
@@ -501,6 +496,17 @@ class MainWindow(QMainWindow):
             self.plot_eeg()
             self.plot_brainstate(self.tscale)
 
+        # o - load new recording
+        elif event.key() == QtCore.Qt.Key_O:
+            self.name = ''
+            self.index = 10
+            self.load_recording_from_torch()
+            # self.gen_layout()
+            self.plot_session()
+            self.plot_brainstate()
+            self.plot_eeg()
+            self.plot_treck()
+
         # space: once space is pressed collect indices starting from space that
         # are visited with cursor
         elif event.key() == 32:
@@ -698,8 +704,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         print("Closing...")
-        #rewrite_remidx(self.M, self.K, self.ppath, self.name, mode=0)
-        # rewrite_remidx(self.M, self.K, self.remidx)
 
     def openFileNameDialog(self):
         fileDialog = QFileDialog(self)
@@ -707,7 +711,6 @@ class MainWindow(QMainWindow):
         name = fileDialog.getExistingDirectory(self, "Choose Recording Directory")
         (self.ppath, self.name) = os.path.split(name)
         print(f"Setting base folder {self.ppath} and recording {self.name}")
-        self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
 
     def load_recording_from_torch(self):
         FS:int = 128
@@ -718,7 +721,6 @@ class MainWindow(QMainWindow):
             name = QFileDialog.getOpenFileName(self, "Choose Recording File", filter="Torch Files (*.pt *.pth)")[0]
             (self.ppath, self.name) = os.path.split(name)
             print(f"Setting base folder {self.ppath} and recording {self.name}")
-            # self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
 
         # set title for window
         self.setWindowTitle(self.name)
@@ -800,6 +802,7 @@ class MainWindow(QMainWindow):
         w     -     Wake
         s|n   -     NREM
         x     -     set undefined state
+        o     -     load new recording
         space -     set mark, next when you press r,w,s,or n all states between
                     space and the current time point will be set to the selected
                     state
@@ -844,7 +847,6 @@ params = sys.argv[1:]
 if (len(params) == 0) :
     ppath = ''
     name = ''
-    remidx = ''
 elif len(params) == 1:
     if re.match(r'.*\/$', params[0]):
         params[0] = params[0][:-1]
@@ -856,10 +858,8 @@ elif len(params) == 1:
         (folder, remidx) = os.path.split(params[0])
         (ppath, name) = os.path.split(folder)
 
-print('Starting program for recording %s with annotation file %s' % (name, remidx))
-
 app = QApplication([])
-w = MainWindow(ppath, name, remidx)
+w = MainWindow(ppath, name)
 w.show()
 app.exec_()
 
