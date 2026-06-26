@@ -21,7 +21,6 @@ import re
 import h5py
 import torch
 import tqdm
-import sleepy
 import scipy.signal
 
 def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
@@ -42,236 +41,6 @@ def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
             assert (wf == freqs).all(), 'Frequency bins do not match expected {freqs}, got {wf}'
             checked_freqs = True
     return freqs, out
-
-
-def get_cycles(ppath, name):
-    """
-    extract the time points where dark/light periods start and end
-    """
-    act_dur = sleepy.get_infoparam(os.path.join(ppath, name, 'info.txt'), 'actual_duration')
-
-    time_param = sleepy.get_infoparam(os.path.join(ppath, name, 'info.txt'), 'time')
-    if len(time_param) == 0 or len(act_dur) == 0:
-        return {'light': [(0,0)], 'dark': [(0,0)]}
-
-    hour, mi, sec = [int(i) for i in re.split(':', time_param[0])]  ######start time
-    #a = sleepy.get_infoparam(os.path.join(ppath, name, 'info.txt'), 'actual_duration')[0]
-    a,b,c = [int(i[0:-1]) for i in re.split(':', act_dur[0])]            ######end time
-    total_dur = a*3600 + b*60 + c
-
-    # number of light/dark switches
-    start_time = hour*3600 + mi*60 + sec
-    end_time = start_time + total_dur
-    seven_am = 7*3600
-    seven_pm = 19*3600
-    seven_am2 = 31*3600 # second day morning
-    # start dark (early)
-
-
-
-    if (start_time < seven_am):        ##Start before turning on the lights in the morning
-        if end_time < seven_am:          ##end before turning on the lights in the morning
-            nswitch=0
-        else:
-            remainder = end_time - seven_am    ##Not end before turning on the lights in the morning
-            nswitch = 1 + int(np.floor(remainder)/(12*3600))
-    # start light
-    elif (start_time >= seven_am) and (start_time < seven_pm):   ## start After turning on the lights in the morning, and before turning off the lights at night.
-        if end_time < seven_pm:                         ##  end before truring off the light in the evening
-            nswitch = 0
-        else:
-            remainder = end_time - seven_pm            ##  end after truring off the light in the evening
-            nswitch = 1 + int(np.floor(remainder)/(12*3600))
-    else:                                              ## start  after truring off the light in the evening
-        if end_time < seven_am2:                       ##end before turning on the lights in the morning
-            nswitch=0
-        else:
-            remainder = end_time - seven_am2           ####end after turning on the lights in the morning
-            nswitch = 1 + int(np.floor(remainder)/(12*3600))
-
-    switch_points = [0]
-    cycle = {'light': [], 'dark':[]}
-
-    if hour >= 7 and hour < 19:
-        # recording starts during light cycle
-        a = 19*3600 - (hour*3600+mi*60+sec)
-        for j in range(nswitch):
-            switch_points.append(a+j*12*3600)
-        for j in range(1, nswitch, 2):
-            cycle['dark'].append(switch_points[j:j+2])
-        for j in range(0, nswitch, 2):
-            cycle['light'].append(switch_points[j:j+2])
-
-
-        ####################################################################
-        if cycle['light']!=[] and cycle['light'][-1][-1]< (total_dur-1):
-            cycle['dark'].append([cycle['light'][-1][-1],int(total_dur)])
-        #########################I use this to fix the bug we do recording cross the light switch off point #################
-
-    elif hour < 7:
-        # recording starts during in the earlier morning
-
-
-        a = 7*3600 - (hour*3600+mi*60+sec)
-        for j in range(nswitch):
-            switch_points.append(a+j*12*3600)
-        for j in range(0, nswitch, 2):
-            cycle['dark'].append(switch_points[j:j+2])
-        for j in range(1, nswitch, 2):
-            cycle['light'].append(switch_points[j:j+2])
-        ####################################################################
-        if cycle['light'][-1][-1]< (total_dur-1):
-            cycle['dark'].append([cycle['light'][-1][-1],int(total_dur)])
-        #########################I use this to fix the bug we do long recording 08.15.22#################
-
-    elif hour < 24:
-        # recording starts after light switch off
-        a = 31*3600 - (hour*3600+mi*60+sec)
-        for j in range(nswitch):
-            switch_points.append(a+j*12*3600)
-        for j in range(0, nswitch, 2):
-            cycle['dark'].append(switch_points[j:j+2])
-        for j in range(1, nswitch, 2):
-            cycle['light'].append(switch_points[j:j+2])
-
-    return cycle
-
-
-
-def load_stateidx(ppath, name, remidx):
-    """ load the sleep state file of recording ppath/name
-    @RETURN:
-    M     -      sequency of sleep states
-    """
-    file = os.path.join(ppath, name, remidx)
-
-    f = open(file, newline=None)
-    lines = f.readlines()
-    f.close()
-
-    n = 0
-    for l in lines:
-        if re.match(r'\d', l):
-            n = n+1
-
-    M = np.zeros(n)
-    K = np.zeros(n)
-
-    i = 0
-    for l in lines :
-
-        if re.search(r'^\s+$', l) :
-            continue
-        if re.search(r'\s*#', l) :
-            continue
-
-        if re.match(r'\d+\s+-?\d+', l) :
-            a = re.split(r'\s+', l)
-            M[i] = int(a[0])
-            K[i] = int(a[1])
-            i += 1
-
-    return M,K
-
-
-
-def rewrite_remidx(M, K, remidx) :
-    """
-    rewrite_remidx(idx, states, ppath, name)
-    replace the indices idx in the remidx file of recording name
-    with the assignment given in states
-    """
-
-    #if mode == 0 :
-    #    outfile = os.path.join(ppath, name, 'remidx_' + name + '.txt')
-    #else :
-    #    outfile = os.path.join(ppath, name, 'remidx_' + name + '_corr.txt')
-    outfile = os.path.join(ppath, name, remidx)
-
-    f = open(outfile, 'w')
-    s = ["%d\t%d\n" % (i,j) for (i,j) in zip(M[0,:],K)]
-    f.writelines(s)
-    f.close()
-
-
-
-def get_snr(ppath, name) :
-    """
-    read and return SR from file $ppath/$name/info.txt
-    """
-    fid = open(os.path.join(ppath, name, 'info.txt'), newline=None)
-    lines = fid.readlines()
-    fid.close()
-    values = []
-    for l in lines :
-        a = re.search(r"^" + 'SR' + ":" + r"\s+(.*)", l)
-        if a :
-            values.append(a.group(1))
-    return float(values[0])
-
-
-
-def laser_start_end(laser, SR=1525.88, intval=5) :
-    """laser_start_end(laser, SR=TDT_sampling_rate, intval=5 [s]) ...
-    print start and end index of laser stimulation periods\
-    returns the tuple (istart, iend), both indices are inclusive,\
-    i.e. part of the sequence
-
-    laser    -    laser, vector of 0s and 1s
-    intval   -    min time interval [s] between two laser sequences
-    """
-    idx = np.nonzero(laser > 0.1)[0]
-    if len(idx) == 0 :
-        return ([], [])
-
-    idx2 = np.nonzero(np.diff(idx)*(1./SR) > intval)[0]
-    istart = np.hstack([idx[0], idx[idx2+1]])
-    iend   = np.hstack([idx[idx2], idx[-1]])
-
-    return (istart, iend)
-
-
-def load_laser(ppath, name) :
-    """load laser from ppath, name ...
-    @RETURN: @laser, sequency of 0's and 1's """
-    file = os.path.join(ppath, name, 'laser_'+name+'.mat')
-    try:
-        laser = np.array( h5py.File(file,'r').get('laser') )
-    except:
-        laser = so.loadmat(file)['laser']
-    return np.squeeze(laser)
-
-
-def load_trigger(ppath, name) :
-    """load sleep-state detection signal
-    recorded during closed loop stimulation
-    from ppath, name ...
-    @RETURN: @laser, sequency of 0's and 1's """
-    file = os.path.join(ppath, name, 'rem_trig_'+name+'.mat')
-    try:
-        triggered = np.array( h5py.File(file,'r').get('rem_trig') )
-    except:
-        triggered = so.loadmat(file)['rem_trig']
-    return np.squeeze(triggered)
-
-
-def load_pull(ppath, name) :
-    """load sleep-state detection signal
-    recorded during closed loop stimulation
-    from ppath, name ...
-    @RETURN: @laser, sequency of 0's and 1's """
-    file = os.path.join(ppath, name, 'pull_'+name+'.mat')
-    try:
-        triggered = np.array( h5py.File(file,'r').get('pull') )
-    except:
-        triggered = so.loadmat(file)['pull']
-    return np.squeeze(triggered)
-
-
-class Second(QMainWindow):
-    def __init__(self, parent=None):
-        super(Second, self).__init__(parent)
-
 
 # Object holding the GUI window
 class MainWindow(QMainWindow):
@@ -335,16 +104,6 @@ class MainWindow(QMainWindow):
         self.plot_brainstate()
         self.plot_eeg()
         self.plot_treck()
-
-        # initial setup for live EEG, EMG
-        self.graph_eeg.setRange(yRange=(-500, 500),  padding=None)
-        self.graph_emg.setRange(yRange=(-500, 500),  padding=None)
-
-        # start video window:
-        #self.video = Second(self)
-        #self.video.show()
-
-
 
     def gen_layout(self):
         # live EEG inspection and Annotation
@@ -421,8 +180,6 @@ class MainWindow(QMainWindow):
         cmap = pg.colormap.get('viridis')
         self.lut_spectrum = cmap.getLookupTable(0.0, 1.0, 256)
 
-
-
     def plot_session(self, scale=1, scale_unit = 's'):
         """
         plot spectrogram and EMG amplitude for whole session
@@ -481,7 +238,6 @@ class MainWindow(QMainWindow):
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         ax.setLabel('Time', units=scale_unit, **labelStyle)
 
-
     def plot_brainstate(self, scale=1):
 
         # clear plot and then reload ImageItem
@@ -516,7 +272,6 @@ class MainWindow(QMainWindow):
         self.image_brainstate.setLookupTable(self.lut_brainstate)
         #self.image_brainstate.setLevels([1, 5])
         self.image_brainstate.setLevels([0, 4])
-
 
     def plot_treck(self, scale=1):
         """
@@ -558,8 +313,6 @@ class MainWindow(QMainWindow):
         # plot currently annotated point
         self.graph_treck.plot([self.ftime[self.index]*scale + 0.5*self.fdt*scale], [0.0], pen=(0, 0, 0), symbolPen=(255, 0, 0), symbolBrush=(255, 0, 0),
                         symbolSize=5)
-
-
 
     def plot_eeg(self):
         """
@@ -678,7 +431,6 @@ class MainWindow(QMainWindow):
         #ax.setLabel('Set state', units='', **labelStyle)
         ax.setTicks([[]])
         self.graph_ann.vb.setMouseEnabled(x=False, y=False)
-
 
     def keyPressEvent(self, event):
         #print(event.key())
@@ -811,13 +563,6 @@ class MainWindow(QMainWindow):
             self.plot_brainstate(scale=1/3600.0)
             self.plot_treck(scale=1/3600.0)
 
-        # f - save file
-        elif event.key() == 70:
-            #rewrite_remidx(self.M, self.K, self.ppath, self.name, mode=0)
-            rewrite_remidx(self.M, self.K, self.remidx)
-            self.plot_brainstate(self.tscale)
-            self.plot_eeg()
-
         # h - help
         elif event.key() == 72:
             self.print_help()
@@ -916,29 +661,7 @@ class MainWindow(QMainWindow):
                 self.pbreak = False
                 self.plot_treck(scale=self.tscale)
 
-        # *
-        elif event.key() == 42:
-            use_idx = np.where(self.K>=0)[0]
-            print("Re-calculating sleep annotation")
-            sleepy.sleep_state(self.ppath, self.name, th_delta_std=1, mu_std=0, sf=1, sf_delta=3, pwrite=1,
-                               pplot=True, pemg=1, vmax=2.5, use_idx=use_idx)
-            # reload sleep state
-            K_old = self.K.copy()
-            (A,self.K) = load_stateidx(self.ppath, self.name, self.remidx)
-
-            # set undefined states to 4
-            #A[np.where(A==0)] = 4
-            # needs to be packed into 1 x nbin matrix for display
-            self.M = np.zeros((1,self.nbin))
-            self.M[0,:] = A[0:self.nbin]
-            # backup for brainstate in case somethin goes wrong
-            self.M_old = self.M.copy()
-            self.K[np.where(K_old<0)] = -1
-            self.plot_treck(scale=self.tscale)
-            self.plot_session(scale=self.tscale, scale_unit=self.tunit)
-
         event.accept()
-
 
     def index_range(self):
         if len(self.index_list) == 1:
@@ -949,7 +672,6 @@ class MainWindow(QMainWindow):
             return list(range(a,b+1))
         else:
             return list(range(b,a+1))
-
 
     def mousePressEvent(self, QMouseEvent):
         pos = QMouseEvent.pos()
@@ -974,12 +696,10 @@ class MainWindow(QMainWindow):
                 self.plot_eeg()
                 self.plot_treck(self.tscale)
 
-
     def closeEvent(self, event):
         print("Closing...")
         #rewrite_remidx(self.M, self.K, self.ppath, self.name, mode=0)
         # rewrite_remidx(self.M, self.K, self.remidx)
-
 
     def openFileNameDialog(self):
         fileDialog = QFileDialog(self)
@@ -988,7 +708,6 @@ class MainWindow(QMainWindow):
         (self.ppath, self.name) = os.path.split(name)
         print(f"Setting base folder {self.ppath} and recording {self.name}")
         self.remidx = os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt')
-
 
     def load_recording_from_torch(self):
         FS:int = 128
@@ -1066,196 +785,6 @@ class MainWindow(QMainWindow):
         self.color_max = 0 # dB
         return
 
-
-    def load_recording(self):
-        """
-        load recording: spectrograms, EEG, EMG, time information etc.
-        """
-        if self.name == '':
-            self.openFileNameDialog()
-        # set title for window
-        self.setWindowTitle(self.name)
-
-        # load EEG/EMGx
-        self.eeg_pointer = 0
-        self.emg_pointer = 0
-        self.EEG_list = []
-        self.EMG_list = []
-        self.EMGAmpl_list = []
-
-        self.eeg_spec_list = []
-        #self.eeg_amp_list = []
-
-        # load EEG1 and EMG1
-        try:
-            EEG1 = np.squeeze(so.loadmat(os.path.join(self.ppath, self.name, 'EEG.mat'))['EEG']).astype(np.float32)
-        except:
-            EEGfile = h5py.File(os.path.join(self.ppath, self.name, 'EEG.mat'), 'r+')
-            EEG1 = np.squeeze(EEGfile['EEG'])
-            EEGfile.close()
-        #w0 = 1/500
-        #w1 = 50 / 500
-        #EEG1 = sleepy.my_bpfilter(EEG1, w0, w1)
-        self.EEG_list.append(EEG1)
-
-        try:
-            EMG1 = np.squeeze(so.loadmat(os.path.join(self.ppath, self.name, 'EMG.mat'))['EMG']).astype(np.float32)
-        except:
-            EMGfile = h5py.File(os.path.join(self.ppath, self.name, 'EMG.mat'), 'r+')
-            EMG1 = np.squeeze(EMGfile['EMG'])
-            EMGfile.close()
-        self.EMG_list.append(EMG1)
-        # if existing, also load EEG2 and EMG2
-        if os.path.isfile(os.path.join(self.ppath, self.name, 'EEG2.mat')):
-            EEG2 = np.squeeze(so.loadmat(os.path.join(self.ppath, self.name, 'EEG2.mat'))['EEG2']).astype(np.float32)
-            self.EEG_list.append(EEG2)
-
-        # and the same for EMG2
-        if os.path.isfile(os.path.join(self.ppath, self.name, 'EMG2.mat')):
-            EMG2 = np.squeeze(so.loadmat(os.path.join(self.ppath, self.name, 'EMG2.mat'))['EMG2']).astype(np.float32)
-            self.EMG_list.append(EMG2)
-
-        self.EEG = self.EEG_list[0]
-        self.EMG = self.EMG_list[0]
-
-        # median of EEG signal to scale the laser signal
-        self.eeg_amp = np.median(np.abs(self.EEG))
-
-        # load spectrogram / EMG amplitude
-        if not(os.path.isfile(os.path.join(self.ppath, self.name, 'sp_' + self.name + '.mat'))):
-            # spectrogram does not exist, generate it
-            sleepy.calculate_spectrum(self.ppath, self.name, fres=0.5)
-            print("Calculating spectrogram for recording %s\n" % self.name)
-
-        spec = so.loadmat(os.path.join(self.ppath, self.name, 'sp_' + self.name + '.mat'))
-        self.eeg_spec_list.append(spec['SP'])
-        if 'SP2' in spec:
-            self.eeg_spec_list.append(spec['SP2'])
-        #else:
-        #    self.eeg_spec_list.append(spec['SP'])
-        self.eeg_spec = self.eeg_spec_list[0]
-
-        self.ftime = spec['t'][0]
-        self.fdt = spec['dt'][0][0]
-        freq = np.squeeze(spec['freq'])
-        self.ifreq = np.where(freq <= 25)[0][-1]
-        self.fdx = freq[1]-freq[0]
-        self.mfreq = np.where((freq>=10) & (freq <= 500))[0]
-        self.freq = freq #correct
-
-        self.emg_spec = so.loadmat(os.path.join(self.ppath, self.name, 'msp_' + self.name + '.mat'))
-        EMGAmpl1 = np.sqrt(self.emg_spec['mSP'][self.mfreq,:].sum(axis=0))
-        self.EMGAmpl_list.append(EMGAmpl1)
-        if 'mSP2' in self.emg_spec:
-            EMGAmpl2 = np.sqrt(self.emg_spec['mSP2'][self.mfreq,:].sum(axis=0))
-            self.EMGAmpl_list.append(EMGAmpl2)
-        #else:
-        #    self.EMGAmpl_list.append(EMGAmpl1)
-        self.EMGAmpl = self.EMGAmpl_list[0]
-
-        # load LFP signals
-        # get all LFP files
-        self.lfp_pointer = -1
-        self.LFP_list = []
-        lfp_files = [f for f in os.listdir(os.path.join(self.ppath, self.name)) if re.match('^LFP', f)]
-
-        lfp_files.sort()
-        if len(lfp_files) > 0:
-            self.lfp_pointer = -1
-            for f in lfp_files:
-                key = re.split('\\.', f)[0]
-                try:
-                    LFP = so.loadmat(os.path.join(self.ppath, self.name, f), squeeze_me=True)[key]
-                except:
-                    fid = h5py.File(os.path.join(self.ppath, self.name, f), 'r+')
-                    LFP = np.squeeze(fid['LFP'])
-                    fid.close()
-
-                self.LFP_list.append(LFP)
-            #self.LFP_list.append((self.LFP_list[0]-self.LFP_list[1]))
-
-        # set time bins, sampling rates etc.
-        self.nbin = len(self.ftime) #number of bins in fourier time
-        self.SR = get_snr(self.ppath, self.name)
-        self.dt = 1/self.SR
-        self.fbin = np.round((1/self.dt) * self.fdt) # number of sampled point for one fourier bin
-        if self.fbin % 2 == 1:
-            self.fbin += 1
-
-        # load brain state
-        #if not(os.path.isfile(os.path.join(self.ppath, self.name, 'remidx_' + self.name + '.txt'))):
-        if not(os.path.isfile(os.path.join(self.ppath, self.name, self.remidx))):
-            # predict brain state
-            M,S = sleepy.sleep_state(self.ppath, self.name, pwrite=1, pplot=0)
-        (A,self.K) = load_stateidx(self.ppath, self.name, self.remidx)
-        # set undefined states to 4
-        #A[np.where(A==0)] = 4
-        # needs to be packed into 1 x nbin matrix for display
-        self.M = np.zeros((1,self.nbin))
-        if A.shape[0] < self.nbin:
-            A = np.pad(A, (0, self.nbin - len(A)), mode='constant', constant_values=0)
-            self.K = np.pad(self.K, (0, self.nbin - len(self.K)), mode='constant', constant_values=0)
-
-
-        self.M[0,:] = A[0:self.nbin]
-        # backup for brainstate in case somethin goes wrong
-        self.M_old = self.M.copy()
-
-        # load laser
-        # laser signal in brainstate time
-        self.laser = np.zeros((self.nbin,))
-        # plot laser?
-        self.pplot_laser = False
-        # supplementary treck signal; for exampal trigger signal from REM-online detection
-        self.suppl_treck = []
-        self.psuppl = False
-        if os.path.isfile(os.path.join(self.ppath, self.name, 'laser_' + self.name + '.mat')):
-            lsr = load_laser(self.ppath, self.name)
-            (start_idx, end_idx) = laser_start_end(lsr)
-            # laser signal in EEG time
-            self.laser_raw = lsr
-            self.pplot_laser = True
-
-            if len(start_idx) > 0:
-                for (i,j) in zip(start_idx, end_idx) :
-                    i = int(np.round(i/self.fbin))
-                    j = int(np.round(j/self.fbin))
-                    self.laser[i:j+1] = 1
-            # recording with REM online: ####
-            if os.path.isfile(os.path.join(self.ppath, self.name, 'rem_trig_' + self.name + '.mat')):
-                self.psuppl = True
-                self.suppl_treck = np.zeros((self.nbin,))
-                trig = load_trigger(self.ppath, self.name)
-                (start_idx, end_idx) = laser_start_end(trig)
-                if len(start_idx) > 0:
-                    for (i, j) in zip(start_idx, end_idx):
-                        i = int(np.round(i / self.fbin))
-                        j = int(np.round(j / self.fbin))
-                        self.suppl_treck[i:j + 1] = 1
-            # REM deprivation
-        elif os.path.isfile(os.path.join(self.ppath, self.name, 'pull_' + self.name + '.mat')):
-            self.psuppl = True
-            self.suppl_treck = np.zeros((self.nbin,))
-            trig = load_pull(self.ppath, self.name)
-            (start_idx, end_idx) = laser_start_end(trig)
-            if len(start_idx) > 0:
-                for (i, j) in zip(start_idx, end_idx):
-                    i = int(np.round(i / self.fbin))
-                    j = int(np.round(j / self.fbin))
-                    self.suppl_treck[i:j + 1] = 1
-            ##################################
-        else:
-            self.laser_raw = np.zeros((len(self.EEG),), dtype='int8')
-
-        # load information of light/dark cycles
-        self.dark_cycle = get_cycles(self.ppath, self.name)['dark']
-
-        # max color for spectrogram
-        self.color_max = np.max(self.eeg_spec)
-        self.EEG_labels = np.array([f'EMG{i+1}' for i in range(len(self.EEG_list))])
-        self.EMG_labels = np.array([f'EMG{i+1}' for i in range(len(self.EMG_list))])
-
-
     def print_help(self):
         print("""
         usage
@@ -1287,7 +816,6 @@ class MainWindow(QMainWindow):
         ]     -     close break
         ^     -     recording break starts at beginning
         $     -     recording break goes till end
-        *     -     redo automatic brain state classification
         cursor left, right - go to left, right
         cursor up,down     - change color max limit of EEG spectrogram
         =, -               - change color min limit of EEG spectrogram (up, down respectively)
@@ -1327,7 +855,6 @@ elif len(params) == 1:
     else:
         (folder, remidx) = os.path.split(params[0])
         (ppath, name) = os.path.split(folder)
-
 
 print('Starting program for recording %s with annotation file %s' % (name, remidx))
 
