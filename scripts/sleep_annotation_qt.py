@@ -5,23 +5,20 @@ Created on Tue Oct 10 20:47:50 2017
 @author: Franz Weber
 
 To run program, type
-python sleep_annotation_qt.py "path/to/recording_folder"
+python sleep_annotation_qt.py "path/to/recording_file.pt"
 """
 
-import sys
-# exactly this combination of imports works with py2.7; otherwise problem importing
-# pyqtgraph
 from PyQt5 import QtGui, QtCore
 from PyQt5.QtWidgets import QFileDialog, QMainWindow, QApplication
 import pyqtgraph as pg
 import numpy as np
-import scipy.io as so
 import os
 import re
-import h5py
 import torch
 from tqdm import tqdm
 import scipy.signal
+from sklearn.preprocessing import RobustScaler
+import argparse
 
 def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
     N, T = X.shape
@@ -46,8 +43,30 @@ def psd_welch(X, fs, df=1, chunk=25_000, verbose=True):
 class MainWindow(QMainWindow):
     def __init__(self, ppath, name):
         QMainWindow.__init__(self)
-        #super(MainWindow, self).__init__()
 
+        self._init_common(ppath, name)
+        self.load_recording_from_torch()
+        self.gen_layout()
+        self.plot_session()
+        self.plot_brainstate()
+        self.plot_eeg()
+        self.plot_treck()
+
+    @classmethod
+    def from_tensors(cls, pt_data:torch.Tensor, pt_labels:torch.Tensor, name:str=''):
+        self = cls.__new__(cls)
+        QMainWindow.__init__(self)
+
+        self._init_common(None, name)
+        self.load_recording_from_torch(pt_data, pt_labels)
+        self.gen_layout()
+        self.plot_session()
+        self.plot_brainstate()
+        self.plot_eeg()
+        self.plot_treck()
+        return self
+
+    def _init_common(self, ppath, name):
         self.index = 10
         self.ppath = ppath
         self.name  = name
@@ -55,50 +74,14 @@ class MainWindow(QMainWindow):
         self.index_list = [self.index]
         self.tscale = 1
         self.tunit = 's'
-        # show EEG1 or EEG2?
-        self.peeg2 = 0
-        # show EMG1 or EMG2?
-        self.pemg2 = 0
-        # show laser on raw EEG?
-        self.pplot_laser = False
-        # status variable for marken breaks in recording
-        self.pbreak = False
+        self.peeg2 = 0 # show EEG1 or EEG2?
+        self.pemg2 = 0 # show EMG1 or EMG2?
+        self.pplot_laser = False # show laser on raw EEG?
+        self.plot_normalized_spectrum = False
+        self.pbreak = False # status variable for marken breaks in recording
         self.break_index = np.zeros((2,), dtype='int')
         self.setGeometry( QtCore.QRect(100, 100 , 2000, 1000 ))
-
-        #--------------------------------------------------- Create a plot item;
-        #-------- This is essentially your graph paper where your graph is drawn
-        #self.graph = pg.PlotItem()
-
-        #------------- Put your data inside PlotItem to get your actual plotting
-        #self.graph.plot( self.dataPlot)
-
-        #------------------------- You are going to show your graph paper inside
-        #---------------------------------- the GraphicsView widget of Pyqtgraph
-        #self.view = pg.GraphicsView()
-
-        #--------------------------- if you are going to use multiple plot items
-        #--------- in the same graphics view get layout and add items one by one
-        #--------- for that uncomment bellow codes (1) ,(2) ,(3) and comment (4)
-        #---------- self.lay  = pg.GraphicsLayout()                     #----(1)
-        #---------- self.lay.addItem(self.graph)                        #----(2)
-        #---------- self.view.setCentralItem(self.lay)                  #----(3)
-
-        #-------------------------------- If you display only one graph use this
-        #self.view.setCentralItem(self.graph)                #----(4)
-
-        #---------------------------------------- Since we are using QMainWindow
-        #--------------------------- put our view as CentralWidget in MainWindow
-        #self.setCentralWidget(self.view)
-
-        # draw in all data for the first time
         self.show()
-        self.load_recording_from_torch()
-        self.gen_layout()
-        self.plot_session()
-        self.plot_brainstate()
-        self.plot_eeg()
-        self.plot_treck()
 
     def gen_layout(self):
         # live EEG inspection and Annotation
@@ -188,9 +171,12 @@ class MainWindow(QMainWindow):
         # scale image to seconds, minutes or hours
         spec = self.eeg_spec[0:self.ifreq,:].T
         spec = 10*np.log10(spec+1e-12) # convert to dB with a floor of -120 dB
+        if self.plot_normalized_spectrum:
+            spec = RobustScaler().fit_transform(spec) # normalize each frequency bin to have median 0 and IQR 1
         self.image_spectrum.setImage(spec)
-        self.image_spectrum.setLevels((self.color_min, self.color_max))
-        # self.image_spectrum.scale(self.fdt*scale, 1.0*self.fdx)
+        self.image_spectrum.setLevels(
+            (-2, 2) if self.plot_normalized_spectrum else (self.color_min, self.color_max)
+        )
         # NEW:
         tr = QtGui.QTransform()
         tr.scale(self.fdt*scale, 1.0*self.fdx)
@@ -380,12 +366,19 @@ class MainWindow(QMainWindow):
         self.graph_fft.clear()
         self.image_fft = pg.ImageItem()
         self.graph_fft.addItem(self.image_fft)
+
         # set image
-        spec = self.eeg_spec[0:self.ifreq,ii].T
+        spec = self.eeg_spec[0:self.ifreq, :].T # transpose makes shape (n_time, n_freq)
         spec = 10*np.log10(spec+1e-12) # convert to dB with a floor of -120 dB
-        self.image_fft.setImage(spec, scale=[1, 1.0*self.fdx])
-        #self.image_fft.scale(1, 1.0*self.fdx)
-        # NEW:
+        if self.plot_normalized_spectrum:
+            spec = RobustScaler().fit_transform(spec) # normalize each frequency bin to have median 0 and IQR 1
+        spec = spec[ii, :]
+
+        self.image_fft.setImage(spec) #, scale=[1, 1.0*self.fdx])
+        self.image_fft.setLevels(
+            (-2, 2) if self.plot_normalized_spectrum else (self.color_min, self.color_max)
+        )
+        # # NEW:
         tr = QtGui.QTransform()
         tr.scale(1, 1.0*self.fdx)
         self.image_fft.setTransform(tr)
@@ -404,10 +397,9 @@ class MainWindow(QMainWindow):
         # set x-axis
         ax = self.graph_fft.getAxis(name='bottom')
         ax.setTicks([[]])
-        # set colormap and range
+        # set range
         self.image_fft.setLookupTable(self.lut_spectrum)
         self.graph_fft.vb.setMouseEnabled(x=False, y=False)
-        self.image_fft.setLevels((self.color_min, self.color_max))
 
         # Sleep Stage annotation
         self.graph_ann.clear()
@@ -531,18 +523,23 @@ class MainWindow(QMainWindow):
             self.image_spectrum.setLevels((self.color_min, self.color_max))
             self.image_fft.setLevels((self.color_min, self.color_max))
 
-        # plus (or rather equals but whatever)
+        # equals
         elif event.key() == QtCore.Qt.Key_Equal:
             self.color_min += 5
             self.image_spectrum.setLevels((self.color_min, self.color_max))
             self.image_fft.setLevels((self.color_min, self.color_max))
 
-        # plus (or rather equals but whatever)
+        # plus
         elif event.key() == QtCore.Qt.Key_Plus:
             self.color_min = -50
             self.color_max = 0
             self.image_spectrum.setLevels((self.color_min, self.color_max))
             self.image_fft.setLevels((self.color_min, self.color_max))
+
+        elif event.key() == QtCore.Qt.Key_Semicolon:
+            self.plot_normalized_spectrum = not self.plot_normalized_spectrum
+            self.plot_eeg()
+            self.plot_session()
 
         # 1 - seconds scale
         elif event.key() == 49:
@@ -705,27 +702,25 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         print("Closing...")
 
-    def openFileNameDialog(self):
-        fileDialog = QFileDialog(self)
-        fileDialog.setOption(QFileDialog.ShowDirsOnly, True)
-        name = fileDialog.getExistingDirectory(self, "Choose Recording Directory")
-        (self.ppath, self.name) = os.path.split(name)
-        print(f"Setting base folder {self.ppath} and recording {self.name}")
-
-    def load_recording_from_torch(self):
+    def load_recording_from_torch(self, pt_data:torch.Tensor=None, pt_labels:torch.Tensor=None):
         FS:int = 128
         DF:float = 0.5
 
          # unlike in the original paradigm, all the infomration needed is in one file:
-        if self.name == '':
-            name = QFileDialog.getOpenFileName(self, "Choose Recording File", filter="Torch Files (*.pt *.pth)")[0]
-            (self.ppath, self.name) = os.path.split(name)
-            print(f"Setting base folder {self.ppath} and recording {self.name}")
+        if pt_data is None or pt_labels is None:
+            if not self.name or not self.ppath:
+                filepath = QFileDialog.getOpenFileName(self, "Choose Recording File", filter="Torch Files (*.pt *.pth)")[0]
+                if not filepath:
+                    print("No file selected. Exiting...")
+                    self.close()
+                (self.ppath, self.name) = os.path.split(filepath)
+                print(f"Setting base folder {self.ppath} and recording {self.name}")
+
+            patient:dict[str, torch.Tensor] = torch.load(os.path.join(self.ppath, self.name))
+            pt_data, pt_labels = patient['DATA'], patient['LABEL']
 
         # set title for window
         self.setWindowTitle(self.name)
-        patient:dict[str, torch.Tensor] = torch.load(os.path.join(self.ppath, self.name))
-        pt_data, pt_labels = patient['DATA'], patient['LABEL']
         n_clips, n_time, n_feats = pt_data.shape
 
         # load EEG (and EMG, but for now just make them identical)
@@ -811,7 +806,7 @@ class MainWindow(QMainWindow):
         1,2,3 -     second, minute, hour as time unit
         e     -     switch EEG channel
         m     -     switch EMG channel
-        p     -     switch laser signal on/off
+        p     -     switch laser signal on/offÖ
         l     -     show and switch through LFP channels
         i     -     print content of info.txt file
         [     -     open break (piece of recording not considered for brain state
@@ -822,7 +817,8 @@ class MainWindow(QMainWindow):
         cursor left, right - go to left, right
         cursor up,down     - change color max limit of EEG spectrogram
         =, -               - change color min limit of EEG spectrogram (up, down respectively)
-        +    -     reset color min/max limit of EEG spectrogram
+        +   -     reset color min/max limit of EEG spectrogram
+        ;   -     toggle normalized spectrum
 
         mouse actions:
         scroll on spectrogram: zoom in / out
@@ -842,24 +838,19 @@ class MainWindow(QMainWindow):
             if not re.match(r'^\s+$', line):
                 print(line)
 
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description="Launch the neural data viewer.")
+    parser.add_argument(
+        "path",
+        nargs="?",
+        default="",
+        help="Path to a .pt file.",
+    )
+    args = parser.parse_args()
+    ppath, name = os.path.split(args.path) if args.path else ('', '')
 
-params = sys.argv[1:]
-if (len(params) == 0) :
-    ppath = ''
-    name = ''
-elif len(params) == 1:
-    if re.match(r'.*\/$', params[0]):
-        params[0] = params[0][:-1]
-
-    if os.path.isdir(params[0]):
-        (ppath, name) = os.path.split(params[0])
-        remidx = 'remidx_' + name + '.txt'
-    else:
-        (folder, remidx) = os.path.split(params[0])
-        (ppath, name) = os.path.split(folder)
-
-app = QApplication([])
-w = MainWindow(ppath, name)
-w.show()
-app.exec_()
+    app = QApplication([])
+    w = MainWindow(ppath, name)
+    w.show()
+    app.exec_()
 

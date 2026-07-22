@@ -1,21 +1,31 @@
 name: neural
 channels:
+  - conda-forge
   - defaults
 dependencies:
-  - matplotlib
-  - pytorch
-  - pandas
-  - numpy
-  - tqdm
-  - scipy
-  - ipykernel
-  - fooof
-  - seaborn
-  - xlrd
-  - statsmodels
-  - openpyxl
   - ipympl
-  - h5py
+  - pip
+  - seaborn
+  - tqdm
   - notebook
+  - ipykernel
+  - pandas
   - scikit-learn
+  - scipy
+  - h5py
+  - statsmodels
+  - numpy[version='<2.4']
+  - matplotlib
+  - openpyxl
+  - pytorch
+  - fastparquet
+  - pyarrow
+  - python=3.14
+  - pyqt=5
+  - nbstripout
+  - pyqtgraph
+  - umap-learn
+  - pip:
+    - lunapi
 prefix: /Users/Aashu/miniconda3/envs/neural
+
