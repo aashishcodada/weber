@@ -158,6 +158,15 @@ class MainWindow(QMainWindow):
         cmap = pg.colormap.get('viridis')
         self.lut_spectrum = cmap.getLookupTable(0.0, 1.0, 256)
 
+    def cur_ifreq(self):
+        # normalized spectrogram shows frequencies up to ~60 Hz, raw dB spectrogram up to ~25 Hz
+        return self.ifreq_norm if self.plot_normalized_spectrum else self.ifreq
+
+    def cur_freq_ticks(self):
+        if self.plot_normalized_spectrum:
+            return [[(0, '0'), (20, '20'), (40, '40'), (60, '60')]]
+        return [[(0, '0'), (10, '10'), (20, '20')]]
+
     def plot_session(self, scale=1, scale_unit = 's'):
         """
         plot spectrogram and EMG amplitude for whole session
@@ -169,7 +178,8 @@ class MainWindow(QMainWindow):
         self.graph_spectrum.addItem(self.image_spectrum)
 
         # scale image to seconds, minutes or hours
-        spec = self.eeg_spec[0:self.ifreq,:].T
+        ifreq = self.cur_ifreq()
+        spec = self.eeg_spec[0:ifreq,:].T
         spec = 10*np.log10(spec+1e-12) # convert to dB with a floor of -120 dB
         if self.plot_normalized_spectrum:
             spec = RobustScaler().fit_transform(spec) # normalize each frequency bin to have median 0 and IQR 1
@@ -185,14 +195,14 @@ class MainWindow(QMainWindow):
 
         # mousescroll only allowed along x axis
         self.graph_spectrum.vb.setMouseEnabled(x=True, y=False)
-        limits = {'xMin': -1*self.fdt*scale, 'xMax': self.ftime[-1]*scale, 'yMin': 0, 'yMax': self.freq[self.ifreq]}
+        limits = {'xMin': -1*self.fdt*scale, 'xMax': self.ftime[-1]*scale, 'yMin': 0, 'yMax': self.freq[ifreq]}
         self.graph_spectrum.vb.setLimits(**limits)
 
         # label for y-axis
         ax = self.graph_spectrum.getAxis(name='left')
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         ax.setLabel('Freq', units='Hz', **labelStyle)
-        ax.setTicks([[(0, '0'), (10, '10'), (20, '20')]])
+        ax.setTicks(self.cur_freq_ticks())
         # NEW:
         ax.setWidth(50)
 
@@ -325,7 +335,6 @@ class MainWindow(QMainWindow):
         # EEG
         self.graph_eeg.clear()
         self.graph_eeg.setRange(xRange=(t[0],t[-1]), padding=None)
-        self.graph_eeg.vb.enableAutoRange(axis='y')
         self.graph_eeg.plot(t,self.EEG[ii])
         ax = self.graph_eeg.getAxis(name='left')
         # NEW:
@@ -343,7 +352,6 @@ class MainWindow(QMainWindow):
         # EMG
         self.graph_emg.clear()
         self.graph_emg.setRange(xRange=(t[0],t[-1]), padding=None)
-        self.graph_emg.vb.enableAutoRange(axis='y')
         self.graph_emg.plot(t,self.EMG[ii])
         ax = self.graph_emg.getAxis(name='left')
         # NEW:
@@ -368,7 +376,8 @@ class MainWindow(QMainWindow):
         self.graph_fft.addItem(self.image_fft)
 
         # set image
-        spec = self.eeg_spec[0:self.ifreq, :].T # transpose makes shape (n_time, n_freq)
+        ifreq = self.cur_ifreq()
+        spec = self.eeg_spec[0:ifreq, :].T # transpose makes shape (n_time, n_freq)
         spec = 10*np.log10(spec+1e-12) # convert to dB with a floor of -120 dB
         if self.plot_normalized_spectrum:
             spec = RobustScaler().fit_transform(spec) # normalize each frequency bin to have median 0 and IQR 1
@@ -390,8 +399,8 @@ class MainWindow(QMainWindow):
         ax.setWidth(50)
         labelStyle = {'color': '#FFF', 'font-size': '12pt'}
         ax.setLabel('Freq', units='Hz', **labelStyle)
-        ax.setTicks([[(0, '0'), (10, '10'), (20, '20')]])
-        limits = {'yMin': 0, 'yMax': self.freq[self.ifreq]}
+        ax.setTicks(self.cur_freq_ticks())
+        limits = {'yMin': 0, 'yMax': self.freq[ifreq]}
         self.graph_fft.vb.setLimits(**limits)
 
         # set x-axis
@@ -494,6 +503,8 @@ class MainWindow(QMainWindow):
             self.index = 10
             self.load_recording_from_torch()
             # self.gen_layout()
+            self.graph_eeg.vb.enableAutoRange(axis='y')
+            self.graph_emg.vb.enableAutoRange(axis='y')
             self.plot_session()
             self.plot_brainstate()
             self.plot_eeg()
@@ -582,6 +593,7 @@ class MainWindow(QMainWindow):
             self.EEG = self.EEG_list[self.eeg_pointer]
             self.eeg_spec = self.eeg_spec_list[self.eeg_pointer]
 
+            self.graph_eeg.vb.enableAutoRange(axis='y')
             self.plot_eeg()
             #self.plot_treck(self.tscale)
             self.plot_session(scale=self.tscale, scale_unit=self.tunit)
@@ -597,8 +609,15 @@ class MainWindow(QMainWindow):
             self.EMG = self.EMG_list[self.emg_pointer]
             self.EMGAmpl = self.EMGAmpl_list[self.emg_pointer]
 
+            self.graph_emg.vb.enableAutoRange(axis='y')
             self.plot_eeg()
             self.plot_session(scale=self.tscale, scale_unit=self.tunit)
+
+        # y - reset EEG/EMG y-range to auto-fit the current time window
+        elif event.key() == 89:
+            self.graph_eeg.vb.enableAutoRange(axis='y')
+            self.graph_emg.vb.enableAutoRange(axis='y')
+            self.plot_eeg()
 
         # p - switch on/off laser [p]ulses
         elif event.key() == 80:
@@ -619,6 +638,7 @@ class MainWindow(QMainWindow):
                 else:
                     self.lfp_pointer = 0
                 self.EEG = self.LFP_list[self.lfp_pointer]
+                self.graph_eeg.vb.enableAutoRange(axis='y')
                 self.plot_eeg()
 
         elif event.key() == QtCore.Qt.Key_I:
@@ -746,6 +766,7 @@ class MainWindow(QMainWindow):
         self.ftime = np.r_[:n_clips] * n_time / FS
         self.fdt = n_time / FS
         self.ifreq = np.where(f_spec<=25)[0][-1]
+        self.ifreq_norm = np.where(f_spec<=60)[0][-1]
         self.fdx = DF
         self.mfreq = np.where((f_spec>=10) & (f_spec <= 500))[0]
         self.freq = f_spec
@@ -818,12 +839,14 @@ class MainWindow(QMainWindow):
         cursor up,down     - change color max limit of EEG spectrogram
         =, -               - change color min limit of EEG spectrogram (up, down respectively)
         +   -     reset color min/max limit of EEG spectrogram
-        ;   -     toggle normalized spectrum
+        ;   -     toggle normalized spectrum (shows frequencies up to 60 Hz instead of 25 Hz)
+        y   -     reset EEG/EMG y-range to auto-fit the current time window
 
         mouse actions:
         scroll on spectrogram: zoom in / out
         scroll on EMG Ampl.: Change Amplitude of EMG
-        scroll on EEG,EMG: change amplitude
+        scroll on EEG,EMG: change y-range/amplitude; this range is kept fixed as you move
+                    the cursor, press 'y' to go back to auto-fitting the current time window
         double-click on spectrum: jump to clicked time point
         """)
 

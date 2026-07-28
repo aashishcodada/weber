@@ -149,6 +149,18 @@ class RNNDynamics(nn.Module):
         y_pred = self.stage_head(out) # next stage prediction from RNN hidden state
         return x_pred, y_pred, h
 
+class ResDynamics(RNNDynamics):
+    ## Essenitally the same as RNN dynamics except feature_head predicts x_{i+1}-x_i given x_i rather than x_{i+1} directly.
+    def __init__(self, model, input_size=64, hidden_size=64, output_size=64, freeze_stage_head=True):
+        super().__init__(model, input_size, hidden_size, output_size, freeze_stage_head)
+        assert input_size==output_size, "ResDynamics requires input_size==output_size"
+
+    def forward(self, x, h=None):
+        out, h = self.rnn(x, h)
+        x_pred = self.feature_head(out) + x # next CNN feature
+        y_pred = self.stage_head(out) # next stage prediction from RNN hidden state
+        return x_pred, y_pred, h
+
 def RNNDynamics_loss(state_loss_weight=1.0, stage_loss_weight=1.0, ce_weight=None):
     def _lossfn(x_pred, y_pred, _, x_true, y_true):
         loss_dyn = F.mse_loss(x_pred, x_true)

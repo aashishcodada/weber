@@ -3,29 +3,25 @@ channels:
   - conda-forge
   - defaults
 dependencies:
-  - ipympl
-  - pip
-  - seaborn
-  - tqdm
-  - notebook
-  - ipykernel
-  - pandas
-  - scikit-learn
-  - scipy
-  - h5py
-  - statsmodels
-  - numpy[version='<2.4']
-  - matplotlib
-  - openpyxl
-  - pytorch
-  - fastparquet
-  - pyarrow
-  - python=3.14
-  - pyqt=5
   - nbstripout
-  - pyqtgraph
+  - pip
+  - h5py
+  - notebook
+  - pyarrow
+  - scikit-learn
+  - statsmodels
+  - fastparquet
   - umap-learn
-  - pip:
-    - lunapi
+  - openpyxl
+  - ipykernel
+  - scipy
+  - tqdm
+  - seaborn
+  - pyqtgraph
+  - matplotlib
+  - numpy=2.4.6
+  - python=3.14
+  - pytorch
+  - ipympl
+  - pyqt=5
 prefix: /Users/Aashu/miniconda3/envs/neural
-

@@ -213,10 +213,10 @@ def trajectory_vector_field(
 
     cmax = np.nanpercentile(magnitude, clip_percentile)
     if use_color_scale:
-        c_kwargs = dict(cmap='Reds', clim=(0, cmax))
+        c_kwargs = {'cmap': 'Reds', 'clim': (0, cmax)}
         c_args = [magnitude]
     else:
-        c_kwargs = dict(color="#54D234")
+        c_kwargs = {'color': "#54D234"}
         c_args = []
 
     q = plt.quiver(
