@@ -1,10 +1,11 @@
-import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+import numpy as np
+import torch
 from matplotlib.animation import FuncAnimation
 from scipy.stats import binned_statistic_2d
 from sklearn import metrics
-import torch
+
 
 # region MODEL PERFORMANCE
 def loss_curve(tlc, vlc, ac=None, title=''):
@@ -22,7 +23,7 @@ def loss_curve(tlc, vlc, ac=None, title=''):
     plt.show()
     return plt.gcf()
 
-def clf_report_model(pred, labels, categories=['W', 'N1', 'N2', 'N3', 'REM']):
+def clf_report_model(pred, labels, categories=('W', 'N1', 'N2', 'N3', 'REM')):
     pred_labels = pred.argmax(axis=-1)
     mask = labels != -1
 
@@ -102,7 +103,7 @@ def umap_animation(yr_pt, l_pt, y_red, l_all, start_epoch=4000):
     :return: animation object that can be displayed in a Jupyter notebook or saved as a video file
     :rtype: matplotlib.animation.FuncAnimation
     """
-    fig, axs = plt.subplots(2, 1, gridspec_kw={'height_ratios': [5, 1]})
+    _fig, axs = plt.subplots(2, 1, gridspec_kw={'height_ratios': [5, 1]})
     plt.sca(axs[1])
     plot_hypnogram(l_pt)
     vline = axs[1].axvline(0, color='g', lw=5)
@@ -188,7 +189,7 @@ def trajectory_vector_field(
     avg_dy, _, _, _ = binned_statistic_2d(x, y, dy, statistic='mean', bins=[x_edges, y_edges])
     magnitude = np.sqrt(avg_dx**2 + avg_dy**2)
 
-    if not core_thresh==1:
+    if core_thresh!=1:
         # To focus on the "core" of the space, we can define it as the smallest region containing a certain proportion of points.
         # count points  cell
         bin_counts, _, _, _, = binned_statistic_2d(x, y, None, statistic='count', bins=[x_edges, y_edges])

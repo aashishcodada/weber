@@ -190,7 +190,9 @@ def smooth(x, w):
     """
 
     x = np.r_[[x[0]] * (w-1), x] # pad by repeating first value to handle initial points
-    return sig.convolve(x, np.ones(w)/w, mode='valid') # smoooooth
+    kernel = np.ones(w) / w
+    kernel = kernel.reshape((-1,) + (1,) * (x.ndim - 1))
+    return sig.convolve(x, kernel, mode='valid') # smoooooth
 
 def ac_fft(x, nlags):
     """

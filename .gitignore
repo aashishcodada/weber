@@ -15,3 +15,4 @@ results/
 *.py[cod]
 *.DS_Store
 .DS_Store
+.vscode
