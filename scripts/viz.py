@@ -2,9 +2,10 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
-from matplotlib.animation import FuncAnimation
+from matplotlib.animation import FuncAnimation, MovieWriter
 from scipy.stats import binned_statistic_2d
 from sklearn import metrics
+from tqdm import tqdm
 
 
 # region MODEL PERFORMANCE
@@ -43,7 +44,7 @@ def clf_report_model(pred, labels, categories=('W', 'N1', 'N2', 'N3', 'REM')):
 # define a colormap for sleep stages: W, N1, N2, N3, R
 CM = mpl.colors.ListedColormap(["#790eff", "#ff00a2", "#001AFF", "#000000", "#6affff"])
 
-def plot_hypnogram(l_all:torch.Tensor, CM=CM, x_data=None):
+def plot_hypnogram(l_all:torch.Tensor|np.ndarray, CM=CM, x_data=None):
     """
     plot hypnogram as colored background spans, with different colors for each sleep stage
     :type l_all: torch.Tensor
@@ -53,7 +54,10 @@ def plot_hypnogram(l_all:torch.Tensor, CM=CM, x_data=None):
     if x_data is None:
         x_data = np.arange(len(l_all))
     assert l_all.shape[0] == x_data.shape[0], "l_all and x_data must have the same length"
-    assert isinstance(l_all, torch.Tensor), "l_all must be a torch.Tensor"
+
+    if isinstance(l_all, np.ndarray):
+        l_all = torch.from_numpy(l_all)
+    assert isinstance(l_all, torch.Tensor), "l_all must be a torch.Tensor or a numpy.ndarray"
 
     transitions = (l_all[1:] != l_all[:-1]).nonzero().T[0]+1
     edges = np.c_[np.r_[0, transitions], np.r_[transitions, len(x_data)-1]]
@@ -103,7 +107,7 @@ def umap_animation(yr_pt, l_pt, y_red, l_all, start_epoch=4000):
     :return: animation object that can be displayed in a Jupyter notebook or saved as a video file
     :rtype: matplotlib.animation.FuncAnimation
     """
-    _fig, axs = plt.subplots(2, 1, gridspec_kw={'height_ratios': [5, 1]})
+    fig, axs = plt.subplots(2, 1, gridspec_kw={'height_ratios': [5, 1]})
     plt.sca(axs[1])
     plot_hypnogram(l_pt)
     vline = axs[1].axvline(0, color='g', lw=5)
@@ -127,7 +131,7 @@ def umap_animation(yr_pt, l_pt, y_red, l_all, start_epoch=4000):
 
     def update(Z, trail_length=50, start_epoch=start_epoch):
         def up(f):
-            frame = (f+start_epoch) % Z.shape[0] # loop back after reaching the end + start_epoch offset
+            frame = f % Z.shape[0] # loop back after reaching the end + start_epoch offset
             start = max(0, frame - trail_length)
             line.set_data(Z[start:frame, 0], Z[start:frame, 1])
             point.set_data([Z[frame, 0]], [Z[frame, 1]])
@@ -136,15 +140,61 @@ def umap_animation(yr_pt, l_pt, y_red, l_all, start_epoch=4000):
             return line, point, text, vline
         return up
 
+    def on_click(event):
+        if event.inaxes != axs[1]:
+            return
+
+        frame = round(event.xdata)
+        frame = np.clip(frame, 0, yr_pt.shape[0] - 1)
+        update(yr_pt)(frame)
+        fig.canvas.draw_idle()
+        anim.frame_seq = iter(range(frame, yr_pt.shape[0]))
+
+    fig.canvas.mpl_connect('button_press_event', on_click)
+
     anim = FuncAnimation(
         plt.gcf(),
         update(yr_pt),
         init_func=init,
-        frames=yr_pt.shape[0],
+        frames=np.r_[:yr_pt.shape[0]]+start_epoch,
         interval=1,
         blit=True,
     )
     return anim
+
+def fast_save(anim:FuncAnimation, outpath:str, writer:MovieWriter, dpi:int=120) -> None:
+    """
+    Save a matplotlib animation to a file using a specified writer and DPI.
+    """
+    # fig = anim._fig
+    # fig.set_dpi(dpi)
+
+    # # the animated artists FuncAnimation updates each frame
+    # line, point, text, vline = anim._func(0)   # init_func returns them; see note
+    # for a in (line, point, text, vline):
+    #     a.set_animated(True)
+
+    # fig.canvas.draw()
+    # bgs = [fig.canvas.copy_from_bbox(ax.bbox) for ax in fig.axes]
+
+    # n = anim._save_count or anim.new_frame_seq().__length_hint__()
+    # with writer.saving(fig, outpath, dpi):
+    #     for f in tqdm(range(n), desc=f'Saving animation to {outpath}'):
+    #         for bg in bgs:
+    #             fig.canvas.restore_region(bg)
+    #         anim._func(f)                      # runs your `up(f)` — updates artists
+    #         for ax in fig.axes:
+    #             for a in ax.get_children():
+    #                 if getattr(a, 'get_animated', lambda: False)():
+    #                     ax.draw_artist(a)
+    #         for ax in fig.axes:
+    #             fig.canvas.blit(ax.bbox)
+    #         writer.grab_frame()
+
+    # plt.close(fig)
+    anim._fig.set_dpi(dpi)
+    with tqdm(total=anim._save_count, desc=f'Saving animation to {outpath}') as pbar:
+        anim.save(outpath, writer=writer, progress_callback = lambda i, n: pbar.update())
 
 
 def trajectory_vector_field(
