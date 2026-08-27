@@ -25,6 +25,26 @@ def set_seed(seed=1234):
         torch.mps.manual_seed(seed)
 
 # region DATALODER/DATASET
+class TrajectoryDataset(data.Dataset):
+    def __init__(self, trajectories:list[np.ndarray], seqlen:int):
+        self.trajectories = [torch.from_numpy(traj).float() for traj in trajectories]
+        self.seqlen = seqlen
+
+        counts = [max(0, len(traj) - self.seqlen) for traj in self.trajectories]
+        self.cumulative = np.cumsum([0] + counts)
+
+    def __len__(self):
+        return self.cumulative[-1]
+
+    def __getitem__(self, idx):
+        tid = int(np.searchsorted(self.cumulative, idx, side='right')) - 1
+        start = idx - self.cumulative[tid]
+        traj = self.trajectories[tid]
+
+        x_t = traj[start]
+        y_seq = traj[start+1 : start+1+self.seqlen]
+        return x_t, y_seq
+
 class EagerSubjDataset(data.Dataset):
     def __init__(self, df, n_workers=16, dir='processed4', n_feats=9):
         """

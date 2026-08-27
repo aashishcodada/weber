@@ -1,7 +1,9 @@
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
 import copy
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
 
 # region ResCNN architecture
 class ResCNN(nn.Module):
@@ -173,6 +175,34 @@ def RNNDynamics_loss(state_loss_weight=1.0, stage_loss_weight=1.0, ce_weight=Non
         return loss
     return _lossfn
 # end region
+# region non-linear dynamics
+# NLDynamics: MLP NEXT-STEP DYNAMICS MODELING
+class NLDynamics(nn.Module):
+    def __init__(self, input_size=64, hidden_size=128, output_size=None):
+        r"""
+        simple residual MLP to model nonlinear dynamics in a latent space,
+        i.e. given x_t, predict x_{t+1} = f(x_t) + x_t
+        """
+
+        super().__init__()
+        output_size = input_size
+        self.resnet = nn.Sequential(
+            nn.Linear(input_size, hidden_size),
+            nn.Tanh(),
+            nn.Linear(hidden_size, hidden_size),
+            nn.Tanh(),
+            nn.Linear(hidden_size, hidden_size),
+            nn.Tanh(),
+            nn.Linear(hidden_size, output_size)
+        )
+        nn.init.zeros_(self.resnet[-1].weight)
+        nn.init.zeros_(self.resnet[-1].bias)
+
+
+    def forward(self, x):
+        return (self.resnet(x) + x,)
+
+
 # region UMAP-related stuff
 
 # ParametricUMAP: MLP to learn a parametric mapping from CNN feature space to UMAP space

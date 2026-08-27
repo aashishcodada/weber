@@ -170,6 +170,49 @@ def train_rnn(model, train_list, val_list, loss_fn, optimizer, epochs, chunk_siz
     return best_state, train_loss_curve, val_loss_curve, val_r2_curve, val_acc_curve
 # end region
 
+def train_unforced(model, dl, vdl, loss, opt, epochs, device, epoch_interval=1):
+    def _batch(x_t, y_seq, r2score=None):
+        x_t, y_seq = x_t.to(device), y_seq.to(device)
+        sequence_length = y_seq.shape[1]
+        predicted_sequence = torch.zeros_like(y_seq) # y_seq is (batch, seq_len, 2)
+        for t in range(sequence_length):
+            x_t = model(x_t)[0] # x_t is (batch, 2)
+            predicted_sequence[:, t] = x_t
+
+        if r2score is not None:
+            r2score.update(predicted_sequence.flatten(0, 1), y_seq.flatten(0, 1))
+        return loss(predicted_sequence, y_seq)
+
+    valr2 = R2Score().to(device)
+    for epoch in tqdm(range(epochs), "Epochs"):
+        train_loss, val_loss = 0.0, 0.0
+        # TRAIN
+        model.train()
+        for x_t, y_seq in dl:
+            opt.zero_grad()
+            batch_loss = _batch(x_t, y_seq)
+            batch_loss.backward()
+            opt.step()
+            train_loss += batch_loss.item()
+        train_loss /= len(dl)
+        # VALIDATE
+        model.eval()
+        valr2.reset()
+        with torch.no_grad():
+            for x_t, y_seq in vdl:
+                val_loss += _batch(x_t, y_seq, valr2).item()
+        val_acc = valr2.compute().item()
+        val_loss /= len(vdl)
+
+        if (epoch + 1) % epoch_interval == 0:
+            print(
+                f"Epoch {epoch + 1}/{epochs}, "
+                f"Loss: {train_loss:.4f}, "
+                f"Val Loss: {val_loss:.4f}, "
+                f"Val Acc/R2: {val_acc:.4f}"
+            )
+
+
 # region TESTING
 def test(model, dl, loss_fn=None, device=None):
     """Test the model."""
