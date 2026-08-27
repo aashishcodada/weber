@@ -1,8 +1,10 @@
-from torchmetrics import R2Score, Accuracy
-from tqdm import tqdm
-import torch
 import copy
+
 import numpy as np
+import torch
+from torchmetrics import Accuracy, R2Score
+from tqdm import tqdm
+
 
 # region TRAINING
 # TRAIN LOOP FOR NON-RECURRENT CLASSIFIERS/REGRESSORS

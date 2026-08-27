@@ -1,13 +1,15 @@
-import os
-import pandas as pd
-import numpy as np
-import torch
-import scipy.signal as sig
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from tqdm import tqdm
-import torch.utils.data as data
-import torch.nn as nn
 import json
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import numpy as np
+import pandas as pd
+import scipy.signal as sig
+import torch
+from torch import nn
+from torch.utils import data
+from tqdm import tqdm
+
 
 # region SEED SETTER
 def set_seed(seed=1234):
@@ -90,20 +92,39 @@ class EagerSubjDataset(data.Dataset):
         return self.data[idx], self.labels[idx]
 
 # first used in exploration-022.ipynb to group clip-level arrays into per-patient sequences
-def split_by_patient(pts:pd.DataFrame, *arrays:list|np.ndarray|torch.Tensor, skip=1)->list[tuple]:
-    """Group clip-level arrays into per-patient sequences.
+def split_by_patient(
+    pts: pd.DataFrame,
+    *arrays: np.ndarray | torch.Tensor,
+    skip: int = 1,
+) -> list[tuple]:
+    """
+    Slice contiguous clip-level arrays into per-patient chunks.
+
+    Each input array is indexed [0 .. N_clips) with patients stored
+    contiguously; boundaries come from the cumulative sum of
+    `pts.n_good_clips`. Every array is sliced at the same boundaries so
+    the per-patient pieces stay aligned across arrays.
 
     Parameters
     ----------
     pts : pandas.DataFrame
-        Patient table ordered so that clips for each patient are contiguous.
-    *arrays : list of np.ndarray
-        List of clip-level arrays whose lengths are equal to the sum of `pts.n_good_clips`.
+        Patient table with an `n_good_clips` column, ordered so each
+        patient's clips are contiguous. Row order defines patient order
+        in the output.
+    *arrays : np.ndarray or torch.Tensor
+        Clip-level arrays, each of length `ceil(N_clips / skip)` where
+        `N_clips = pts.n_good_clips.sum()`. All arrays must share this
+        length (checked).
+    skip : int, default 1
+        Subsampling stride already applied to `arrays`. Patient
+        boundaries are divided by `skip` so they land on the subsampled
+        index grid. Use 1 if arrays are not subsampled.
 
     Returns
     -------
     list[tuple]
-        A list of tuples, where each tuple contains the patient-level sequences for the corresponding input arrays.
+        One tuple per patient, each holding that patient's slice from every array — `[(a0, b0), (a1, b1), ...]`.
+
     """
     idxs = pts.n_good_clips.cumsum().values
     assert all(len(array) == (idxs[-1]-1)//skip+1 for array in arrays), (
